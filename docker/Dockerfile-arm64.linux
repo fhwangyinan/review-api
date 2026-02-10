@@ -1,0 +1,17 @@
+FROM dart:stable AS build
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y file
+
+COPY pubspec.* ./
+COPY bin ./bin
+COPY lib ./lib
+
+RUN dart pub get
+RUN mkdir -p build
+RUN dart compile exe bin/review_api.dart -o build/review_api-arm64
+
+RUN ls -lh build && file build/*
+
+CMD ["build/review_api-arm64"]

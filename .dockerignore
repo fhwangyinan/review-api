@@ -1,0 +1,10 @@
+.dart_tool
+.packages
+!build/review_api-*
+.pub-cache
+.pub
+.idea
+.vscode
+.git
+.gitignore
+config.conf

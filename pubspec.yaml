@@ -1,0 +1,21 @@
+name: review_api
+description: A comment api for the amcfy music app
+version: 1.0.0
+repository: https://github.com/amcfy-music/review_api
+
+environment:
+  sdk: ^3.9.2
+
+# Add regular dependencies here.
+dependencies:
+  path: ^1.9.0
+  shelf_plus: ^1.11.0
+  shelf_router: ^1.1.4
+  shelf_cors_headers: ^0.1.5
+  shelf_gzip: ^4.1.0
+  http: ^1.6.0
+  crypto: ^3.0.2
+  shelf: ^1.4.2
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6
