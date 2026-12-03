@@ -12,3 +12,5 @@ test
 test-worker
 docs
 *.tgz
+.container-build
+.image-artifacts

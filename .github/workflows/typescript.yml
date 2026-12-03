@@ -17,7 +17,17 @@ jobs:
       - run: npm ci
       - run: npm run validate
       - run: npm audit
-      - name: Build and smoke-test the Node.js container
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build, measure and exercise both container architectures
         run: |
-          docker build -t review-api:check .
-          bash scripts/smoke-container.sh review-api:check
+          mkdir -p .image-artifacts
+          printf '\n## Container size (compressed layer sum)\n\n| Architecture | MB | MiB |\n| --- | ---: | ---: |\n' >> "$GITHUB_STEP_SUMMARY"
+          for architecture in amd64 arm64; do
+            image="review-api:check-$architecture"
+            archive=".image-artifacts/review-api-$architecture.oci.tar"
+            docker buildx build --platform "linux/$architecture" --tag "$image" \
+              --output "type=oci,dest=$archive,compression=gzip" --load .
+            node scripts/image-size-report.mjs "$archive" "$architecture" | tee ".image-artifacts/size-$architecture.json"
+            bash scripts/smoke-container.sh "$image" "linux/$architecture"
+          done

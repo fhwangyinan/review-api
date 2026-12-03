@@ -8,3 +8,5 @@ config.conf
 song-aliases.json
 *.tgz
 __pycache__/
+.container-build/
+.image-artifacts/

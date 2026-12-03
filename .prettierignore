@@ -3,3 +3,5 @@ test/fixtures/
 dist/
 .worker-build/
 node_modules/
+.container-build/
+.image-artifacts/

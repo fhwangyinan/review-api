@@ -35,16 +35,19 @@
     "worker:build": "wrangler deploy --dry-run --outdir .worker-build",
     "deploy": "wrangler deploy",
     "test:worker": "npm run worker:build && node --import tsx --test test-worker/*.test.ts",
-    "format": "prettier --write src test test-worker package.json tsconfig*.json wrangler.jsonc",
+    "format": "prettier --write src test test-worker scripts/*.mjs package.json tsconfig*.json wrangler.jsonc",
     "validate": "npm run check && npm run format:check && npm test && npm run test:worker && npm pack --dry-run",
-    "format:check": "prettier --check src test test-worker package.json tsconfig*.json wrangler.jsonc",
-    "prepack": "npm run build"
+    "format:check": "prettier --check src test test-worker scripts/*.mjs package.json tsconfig*.json wrangler.jsonc",
+    "prepack": "npm run build",
+    "build:container": "node scripts/build-container.mjs",
+    "pretest": "npm run build:container"
   },
   "dependencies": {
     "wanakana": "5.3.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
     "miniflare": "5.20261129.0-beta",
     "prettier": "3.10.2",
     "tsx": "4.23.15",
