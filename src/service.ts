@@ -1,0 +1,471 @@
+import { Buffer } from "node:buffer";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { SongLookup } from "./lookup.js";
+import { SongAliases, integer, parseInteger, type SongQuery } from "./track.js";
+import { isMap } from "./names.js";
+import { mapCommentEmoji, mapCommentListEmoji } from "./emoji.js";
+import {
+  ApiEnhancedTransport,
+  Deadline,
+  DeadlineError,
+  within,
+  type Transport,
+  type UpstreamResponse,
+} from "./transport.js";
+import { NeteaseTransport } from "./netease.js";
+export interface ReviewApiOptions {
+  upstream?: string;
+  username?: string;
+  password?: string;
+  mapEmoji?: boolean;
+  aliases?: SongAliases | string | Record<string, unknown>;
+  transport?: Transport;
+  fetcher?: typeof fetch;
+  neteaseCookie?: string;
+  cursorSecret?: string;
+  log?: (message: string) => void;
+}
+export const jsonHeaders = {
+  "Content-Type": "application/json",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET",
+  "x-powered-by": "Amcfy music comment api server",
+};
+export const jsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+const safeEqual = (a: string, b: string) => {
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+const base64 = (value: string) =>
+  Buffer.from(value).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+function scope(query: SongQuery, sort: string, limit: number) {
+  // The legacy service encodes an integral double as 240.0. Preserve existing cursor signatures.
+  let duration =
+    query.duration === null ? "null" : JSON.stringify(query.duration);
+  if (
+    query.duration !== null &&
+    Number.isInteger(query.duration) &&
+    !/[.e]/i.test(duration)
+  )
+    duration += ".0";
+  return `[${[query.title, query.artist, query.album].map((value) => JSON.stringify(value)).join(",")},${duration},${JSON.stringify(sort)},${limit}]`;
+}
+export class ReviewApi {
+  readonly upstream: string;
+  readonly username: string;
+  readonly password: string;
+  readonly mapEmoji: boolean;
+  readonly transport: Transport;
+  readonly lookup: SongLookup;
+  private readonly pendingPages = new Map<string, Promise<UpstreamResponse>>();
+  private readonly cursorSecret?: string;
+  private readonly log: (message: string) => void;
+  constructor(options: ReviewApiOptions = {}) {
+    this.upstream = options.upstream ?? "netease:direct";
+    this.username = options.username ?? "";
+    this.password = options.password ?? "";
+    this.mapEmoji = options.mapEmoji ?? true;
+    this.cursorSecret = options.cursorSecret;
+    this.log = options.log ?? (() => {});
+    this.transport =
+      options.transport ??
+      (this.upstream === "netease:direct"
+        ? new NeteaseTransport({
+            cookie: options.neteaseCookie,
+            fetcher: options.fetcher,
+          })
+        : new ApiEnhancedTransport(this.upstream, options.fetcher));
+    const aliases =
+      options.aliases instanceof SongAliases
+        ? options.aliases
+        : new SongAliases(options.aliases);
+    this.lookup = new SongLookup(this.transport, aliases, this.log);
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "OPTIONS")
+      return new Response("", { headers: jsonHeaders });
+    if (request.method !== "GET")
+      return new Response("Page not found", { status: 404 });
+    if (url.pathname === "/comments") return this.comments(request);
+    if (url.pathname === "/") {
+      try {
+        return await this.legacy(request);
+      } catch (error) {
+        this.log("Legacy comment request failed");
+        return jsonResponse(502, { error: "api-enhanced request failed" });
+      }
+    }
+    return new Response("Page not found", { status: 404 });
+  }
+  get token() {
+    return createHash("sha256")
+      .update(this.username + this.password + this.upstream)
+      .digest("hex");
+  }
+  authorizationError(request: Request, allowsBearer = false): string | null {
+    if (!this.username && !this.password) return null;
+    let token = new URL(request.url).searchParams.get("token");
+    const authorization = request.headers.get("authorization");
+    if (
+      allowsBearer &&
+      token === null &&
+      authorization?.toLowerCase().startsWith("bearer ")
+    )
+      token = authorization.slice(7).trim();
+    if (token === null) return "missing token";
+    return safeEqual(token, this.token) ? null : "invalid token";
+  }
+  private signature(payload: string, queryScope: string): string {
+    const key =
+      this.cursorSecret ??
+      JSON.stringify([
+        "review-api cursor v1",
+        this.username,
+        this.password,
+        this.upstream,
+      ]);
+    return createHmac("sha256", key)
+      .update(payload + "." + queryScope)
+      .digest("hex");
+  }
+  private writeCursor(
+    id: number,
+    upstream: string | null,
+    queryScope: string,
+    page: number,
+  ): string {
+    const payload = base64(JSON.stringify([id, upstream, page]));
+    return `v1.${payload}.${this.signature(payload, queryScope)}`;
+  }
+  private readCursor(
+    cursor: string,
+    queryScope: string,
+    page: number,
+    sort: string,
+  ): { id: number; upstream: string | null } | null {
+    if (cursor.length > 512) return null;
+    const parts = cursor.split(".");
+    if (
+      parts.length !== 3 ||
+      !safeEqual(parts[2], this.signature(parts[1], queryScope))
+    )
+      return null;
+    try {
+      const fields = JSON.parse(
+        Buffer.from(parts[1], "base64url").toString("utf8"),
+      );
+      if (!Array.isArray(fields) || fields.length !== 3) return null;
+      const [id, timestamp, nextPage] = fields;
+      return integer(id) &&
+        id > 0 &&
+        (timestamp === null || typeof timestamp === "string") &&
+        integer(nextPage) &&
+        nextPage === page &&
+        (sort !== "latest" || this.nextTimestamp(timestamp, null) !== null)
+        ? { id, upstream: timestamp }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  private nextTimestamp(
+    value: unknown,
+    previous: string | null,
+  ): string | null {
+    const timestamp =
+      typeof value === "string"
+        ? value.trim()
+        : integer(value)
+          ? String(value)
+          : null;
+    return timestamp !== null &&
+      (parseInteger(timestamp) ?? 0) > 0 &&
+      timestamp !== previous
+      ? timestamp
+      : null;
+  }
+  private async fetchPage(
+    params: Record<string, string>,
+    elapsed: Deadline,
+  ): Promise<UpstreamResponse> {
+    const key = JSON.stringify(params),
+      remaining = elapsed.remaining;
+    if (remaining <= 0) return { code: 504, body: null };
+    let work = this.pendingPages.get(key);
+    if (!work) {
+      work = (async () => {
+        try {
+          return await this.transport.request(
+            "/comment/new",
+            params,
+            AbortSignal.timeout(
+              Math.max(1, Math.ceil(Math.min(remaining, 5000))),
+            ),
+          );
+        } catch (error) {
+          return {
+            code: elapsed.expired || isTimeout(error) ? 504 : 502,
+            body: null,
+          };
+        }
+      })().finally(() => this.pendingPages.delete(key));
+      this.pendingPages.set(key, work);
+    }
+    try {
+      return await within(work, remaining);
+    } catch {
+      return { code: 504, body: null };
+    }
+  }
+  async comments(request: Request): Promise<Response> {
+    const params = new URL(request.url).searchParams,
+      authError = this.authorizationError(request, true);
+    if (authError) return jsonResponse(403, { error: authError });
+    const title = params.get("title")?.trim() ?? "",
+      artist = params.get("artist")?.trim() ?? "",
+      album = params.get("album")?.trim() ?? "";
+    const rawDuration = params.get("duration")?.trim(),
+      duration = rawDuration ? Number(rawDuration) : NaN;
+    if (!title) return jsonResponse(400, { error: "title is required" });
+    const sort = params.get("sort") ?? "hot",
+      page = parseInteger(params.get("page") ?? "1") ?? 0,
+      limit = Math.max(
+        1,
+        Math.min(100, parseInteger(params.get("limit") ?? "") ?? 20),
+      ),
+      cursor = params.get("cursor");
+    if (!["hot", "latest"].includes(sort) || page < 1)
+      return jsonResponse(400, { error: "Invalid sort or page" });
+    if (sort === "latest" && page > 1 && !cursor)
+      return jsonResponse(400, { error: "cursor is required after page 1" });
+    const query: SongQuery = {
+        title,
+        artist,
+        album,
+        duration: Number.isFinite(duration) && duration > 0 ? duration : null,
+      },
+      queryScope = scope(query, sort, limit);
+    const pageCursor =
+      page > 1 && cursor?.startsWith("v1.")
+        ? this.readCursor(cursor, queryScope, page, sort)
+        : null;
+    if (page > 1 && cursor?.startsWith("v1.") && pageCursor === null)
+      return jsonResponse(400, {
+        error: "Invalid cursor. Reload the first page.",
+      });
+    const elapsed = new Deadline();
+    try {
+      let songId =
+        pageCursor?.id ?? (await this.lookup.find(query, null, elapsed));
+      if (songId === null)
+        return jsonResponse(200, { comments: [], total: 0, hasMore: false });
+      const upstreamCursor = pageCursor?.upstream ?? cursor;
+      let triedAlternative = false,
+        data: Record<string, any>,
+        comments: unknown[],
+        featured: unknown;
+      for (;;) {
+        const response = await this.fetchPage(
+          {
+            type: "0",
+            id: String(songId),
+            sortType: sort === "hot" ? "2" : "3",
+            pageNo: String(page),
+            pageSize: String(limit),
+            ...(sort === "latest" && page > 1
+              ? { cursor: upstreamCursor! }
+              : {}),
+          },
+          elapsed,
+        );
+        const body = response.body,
+          pageData = isMap(body) ? body.data : null,
+          pageComments = isMap(pageData) ? pageData.comments : null;
+        const valid =
+            response.code === 200 &&
+            isMap(body) &&
+            body.code === 200 &&
+            isMap(pageData) &&
+            Array.isArray(pageComments),
+          featuredPage = isMap(pageData) ? pageData.hotComments : null,
+          total = isMap(pageData)
+            ? parseInteger(String(pageData.totalCount ?? ""))
+            : null;
+        const empty =
+            valid &&
+            pageComments.length === 0 &&
+            !(Array.isArray(featuredPage) && featuredPage.length > 0) &&
+            total === 0,
+          retryable =
+            [502, 503, 504].includes(response.code) ||
+            (response.code === 200 && !valid);
+        if (
+          !triedAlternative &&
+          page === 1 &&
+          (empty || retryable) &&
+          !elapsed.expired
+        ) {
+          triedAlternative = true;
+          try {
+            const alternative = await this.lookup.find(query, songId, elapsed);
+            if (alternative !== null) {
+              songId = alternative;
+              continue;
+            }
+          } catch (error) {
+            if (error instanceof DeadlineError)
+              return jsonResponse(504, {
+                error: "Comment request deadline exceeded",
+              });
+            this.log("Comment lookup: source_recovery_unavailable");
+          }
+        }
+        if (response.code === 504 || elapsed.expired)
+          return jsonResponse(504, {
+            error: "Comment request deadline exceeded",
+          });
+        if (!valid) throw new Error("Unexpected /comment/new response");
+        data = pageData;
+        comments = pageComments;
+        featured = featuredPage;
+        break;
+      }
+      if (
+        page === 1 &&
+        comments.length === 0 &&
+        (sort !== "hot" || !Array.isArray(featured) || featured.length === 0)
+      ) {
+        this.log(`Comment lookup: matched_no_comments id=${songId}`);
+      }
+      const last = comments.at(-1),
+        nextUpstream =
+          this.nextTimestamp(data.cursor, upstreamCursor) ??
+          this.nextTimestamp(isMap(last) ? last.time : null, upstreamCursor);
+      const hasMore =
+        comments.length > 0 &&
+        data.hasMore === true &&
+        (sort === "hot" || nextUpstream !== null);
+      return jsonResponse(200, {
+        comments: this.mapEmoji ? mapCommentListEmoji(comments) : comments,
+        ...(sort === "hot" && page === 1 && Array.isArray(featured)
+          ? {
+              hotComments: this.mapEmoji
+                ? mapCommentListEmoji(featured)
+                : featured,
+            }
+          : {}),
+        ...(data.totalCount != null ? { total: data.totalCount } : {}),
+        hasMore,
+        ...(hasMore
+          ? {
+              nextCursor: this.writeCursor(
+                songId,
+                sort === "latest" ? nextUpstream : null,
+                queryScope,
+                page + 1,
+              ),
+            }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof DeadlineError)
+        return jsonResponse(504, {
+          error: "Comment request deadline exceeded",
+        });
+      this.log(
+        "Comment request failed: " +
+          (error instanceof Error ? error.message : "upstream failure"),
+      );
+      return jsonResponse(502, { error: "api-enhanced request failed" });
+    }
+  }
+  async legacy(request: Request): Promise<Response> {
+    const params = new URL(request.url).searchParams;
+    if (!params.get("song_name") || !params.get("singer_name"))
+      return new Response("params error", { status: 400 });
+    const authError = this.authorizationError(request);
+    if (authError) return new Response(authError, { status: 403 });
+    const song = formatName(params.get("song_name")!),
+      artist = formatName(params.get("singer_name")!),
+      album = formatName(params.get("album_name") ?? "");
+    const response = await this.transport.request(
+      "/search",
+      { keywords: artist ? `${song}/${artist}` : song },
+      AbortSignal.timeout(30000),
+    );
+    const rows =
+      isMap(response.body) &&
+      response.body.code === 200 &&
+      Array.isArray(response.body.result?.songs)
+        ? response.body.result.songs
+        : [];
+    const tracks = rows
+      .filter((row: any) => isMap(row) && integer(row.id) && row.id > 0)
+      .map((row: any) => ({
+        id: row.id,
+        name: formatName(typeof row.name === "string" ? row.name : ""),
+        album: formatName(isMap(row.album) ? (row.album.name ?? "") : ""),
+        artist: formatName(
+          Array.isArray(row.artists)
+            ? row.artists
+                .filter(isMap)
+                .map((artist: any) => artist.name)
+                .filter((name: any) => typeof name === "string")
+                .join("/")
+            : "",
+        ),
+      }));
+    const selected =
+      tracks.find(
+        (row: any) =>
+          row.name === song && row.artist === artist && row.album === album,
+      ) ??
+      tracks.find((row: any) => row.name === song && row.artist === artist) ??
+      tracks.find((row: any) => row.name === song) ??
+      tracks[0];
+    if (!selected)
+      return jsonResponse(200, { code: 200, msg: "success", body: [] });
+    const page = await this.transport.request(
+      "/comment/music",
+      { id: String(selected.id), limit: "1" },
+      AbortSignal.timeout(30000),
+    );
+    const data = page.body;
+    const list =
+      page.code === 200 &&
+      isMap(data) &&
+      data.total > 0 &&
+      data.hotComments != null
+        ? [...data.hotComments, ...data.comments]
+        : [];
+    return jsonResponse(200, {
+      code: 200,
+      msg: "success",
+      body: list.map((item: any) => ({
+        nick: item.user.nickname ?? "",
+        avatarurl: item.user.avatarUrl,
+        content: this.mapEmoji
+          ? mapCommentEmoji(item.content ?? "")
+          : (item.content ?? ""),
+        praiseNum: item.likedCount,
+        createTime: Math.trunc(item.time / 1000),
+        commentId: String(item.commentId),
+        type: 2,
+      })),
+    });
+  }
+}
+const isTimeout = (error: unknown) =>
+  error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name);
+export function formatName(value: string) {
+  return value
+    .replace(/[&;、\\,]/g, "/")
+    .replace(/《/g, "")
+    .replace(/》/g, " ")
+    .replace(/ /g, "");
+}
+export const createReviewApi = (options: ReviewApiOptions = {}) =>
+  new ReviewApi(options);

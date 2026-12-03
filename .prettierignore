@@ -1,0 +1,5 @@
+src/data/
+test/fixtures/
+dist/
+.worker-build/
+node_modules/

@@ -27,10 +27,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Validate release
+        run: |
+          npm ci
+          npm run check
+          npm test
+
       - name: Read image version
         id: version
         run: |
-          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          version=$(node -p 'require("./package.json").version')
           test -n "$version"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test "$GITHUB_REF_NAME" = "v$version"
@@ -51,6 +62,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -65,8 +77,11 @@ jobs:
               jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
           done
           image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':latest$')
-          docker run -d --name review-api-smoke -p 127.0.0.1::8383 "$image"
-          trap 'docker rm -f review-api-smoke >/dev/null' EXIT
-          address=$(docker port review-api-smoke 8383/tcp)
-          status=$(curl -sS --retry 8 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' "http://$address/comments")
-          test "$status" = 400
+          trap 'docker rm -f review-api-smoke >/dev/null 2>&1 || true' EXIT
+          for architecture in amd64 arm64; do
+            docker run --platform "linux/$architecture" -d --name review-api-smoke -p 127.0.0.1::8383 "$image"
+            address=$(docker port review-api-smoke 8383/tcp)
+            status=$(curl -sS --retry 12 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' "http://$address/comments")
+            test "$status" = 400
+            docker rm -f review-api-smoke
+          done

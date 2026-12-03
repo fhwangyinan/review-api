@@ -1,20 +1,21 @@
-FROM dart:3.14.2 AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+COPY tsconfig.json ./
+COPY src/ ./src/
+RUN npm run build
 
-COPY pubspec.yaml ./
-RUN dart pub get
-COPY bin/ ./bin/
-COPY lib/ ./lib/
-RUN dart compile exe bin/review_api.dart -o /app/review_api
-
-FROM scratch
-COPY --from=build /runtime/ /
-WORKDIR /app
-COPY --from=build /app/review_api /app/review_api
-
-ENV PORT=8383 \
-    WYY_API_BASE_URL=http://127.0.0.1:3000 \
+FROM node:22-bookworm-slim AS runtime
+ENV NODE_ENV=production \
+    PORT=8383 \
     API_USERNAME="" \
     API_PASSWORD=""
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY --from=build /app/dist/ ./dist/
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
+USER node
 EXPOSE 8383
-ENTRYPOINT ["/app/review_api"]
+CMD ["node", "dist/node.js"]

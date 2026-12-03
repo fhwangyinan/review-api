@@ -1,8 +1,10 @@
-# https://dart.dev/guides/libraries/private-files
-# Created by `dart pub`
-.dart_tool/
-pubspec.lock
-build/
+node_modules/
+dist/
+.wrangler/
+.worker-build/
+.dev.vars*
 config.conf
 .env
 song-aliases.json
+*.tgz
+__pycache__/

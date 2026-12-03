@@ -1,0 +1,57 @@
+{
+  "name": "music-review-api",
+  "version": "1.4.0",
+  "description": "Multilingual music comment matching for Node.js and Cloudflare Workers",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "import": "./dist/worker.js"
+    }
+  },
+  "bin": {
+    "music-review-api": "./dist/node.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "start": "node dist/node.js",
+    "dev": "wrangler dev",
+    "worker:build": "wrangler deploy --dry-run --outdir .worker-build",
+    "deploy": "wrangler deploy",
+    "test:worker": "npm run worker:build && node --import tsx --test test-worker/*.test.ts",
+    "format": "prettier --write src test test-worker package.json tsconfig*.json wrangler.jsonc",
+    "validate": "npm run check && npm run format:check && npm test && npm run test:worker && npm pack --dry-run",
+    "format:check": "prettier --check src test test-worker package.json tsconfig*.json wrangler.jsonc",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "wanakana": "5.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "miniflare": "5.20261129.0-beta",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "wrangler": "4.170.0"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
+  }
+}
