@@ -220,9 +220,7 @@ class SongLookup {
       throw const FormatException('Upstream lookup did not finish');
     }
     if (match == null) {
-      print(
-        'Comment lookup: ${matcher.hasPlausibleIdentity(tracks.values) ? 'below_threshold' : 'no_candidate'}',
-      );
+      print('Comment lookup: ${matcher.rejectionReason(tracks.values)}');
       return null;
     }
     return _chooseCommentSource(match.candidates, elapsed);

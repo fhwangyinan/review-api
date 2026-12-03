@@ -620,11 +620,23 @@ void main() {
       expect(jsonDecode(await result.readAsString())['comments'], [comment]);
       expect(upstreamRequests.last.queryParameters['id'], '$original');
 
-      // The same duration and tags alone do not establish the same recording.
+      // Matching the requested duration and the same credited artist allows a
+      // different encode to compete on actual comment totals.
       detailTracks[0] = detail(duplicate, 75347675, 10, 26000000);
+      commentTotals = {original: 4, duplicate: 90};
+      upstreamRequests.clear();
+      final resolved = await service.primuse(
+        request({...query, 'duration': '210'}),
+      );
+      expect(jsonDecode(await resolved.readAsString())['total'], 90);
+      expect(upstreamRequests.last.queryParameters['id'], '$duplicate');
+
+      // Conflicting track positions on the same album are stronger evidence.
+      detailTracks[0] = {...detailTracks[0], 'cd': '1', 'no': 3};
+      detailTracks[1] = {...detailTracks[1], 'cd': '1', 'no': 2};
       upstreamRequests.clear();
       final ambiguous = await service.primuse(
-        request({...query, 'duration': '210'}),
+        request({...query, 'duration': '209.5'}),
       );
       expect(jsonDecode(await ambiguous.readAsString()), noMatch);
       expect(
@@ -1138,10 +1150,16 @@ void main() {
       searchTracks = [
         edition(17177209, 242373, 100),
         edition(3986017, 242373, 80),
+        edition(340043, 238900, 100),
         edition(3985869, 242000, 100, title: 'Viva La Vida (Live)'),
       ];
       detailTracks = searchTracks;
-      commentTotals = {17177209: 0, 3986017: 125883, 3985869: 500000};
+      commentTotals = {
+        17177209: 0,
+        3986017: 125883,
+        340043: 600000,
+        3985869: 500000,
+      };
       final result = await service.primuse(
         request({
           'title': 'Viva la Vida',
@@ -1201,6 +1219,93 @@ void main() {
           id,
         );
       }
+    },
+  );
+
+  test(
+    'keeps the studio cut when a radio edit has nearly the same duration',
+    () async {
+      Map<String, Object?> edition(
+        int id,
+        String title,
+        String album,
+        int duration,
+        int popularity, {
+        bool translated = false,
+      }) => {
+        ...track(id, title, 'Coldplay', album: album, durationMs: duration),
+        'ar': [
+          {'id': 89365, 'name': 'Coldplay'},
+        ],
+        'cd': '1',
+        'no': 7,
+        'cp': 7002,
+        'pop': popularity,
+        if (translated) 'tns': ['生命万岁'],
+      };
+      const album = 'Viva La Vida or Death and All His Friends';
+      searchTracks = [
+        edition(17177209, 'Viva La Vida', album, 242373, 75),
+        edition(
+          22459466,
+          'Viva La Vida',
+          "Viva la Vida / Prospekt's March (Prospekt's March Edition)",
+          241426,
+          80,
+        ),
+        edition(3986017, 'Viva La Vida', album, 242373, 100, translated: true),
+        edition(
+          24603558,
+          'Viva La Vida (Radio Edit)',
+          "Now That's What I Call The 00's",
+          242373,
+          25,
+        ),
+        edition(
+          24998528,
+          'Viva La Vida (Radio Edit)',
+          "Now That's What I Call Music! 71",
+          243000,
+          25,
+        ),
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {
+        17177209: 590,
+        22459466: 1149,
+        3986017: 125883,
+        24603558: 5,
+        24998528: 50,
+      };
+
+      for (final localAlbum in ['Viva la Vida (生命万岁)', null]) {
+        upstreamRequests.clear();
+        final response = await service.primuse(
+          request({
+            'title': 'Viva la Vida',
+            'artist': 'Coldplay',
+            'duration': '241',
+            'album': ?localAlbum,
+          }),
+        );
+        expect(jsonDecode(await response.readAsString())['total'], 125883);
+        final ids = upstreamRequests
+            .where((uri) => uri.path == '/comment/new')
+            .map((uri) => uri.queryParameters['id']);
+        expect(ids.last, '3986017');
+        expect(ids, isNot(contains('24603558')));
+        expect(ids, isNot(contains('24998528')));
+      }
+
+      upstreamRequests.clear();
+      await service.primuse(
+        request({
+          'title': 'Viva la Vida (Radio Edit)',
+          'artist': 'Coldplay',
+          'duration': '243',
+        }),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '24998528');
     },
   );
 }

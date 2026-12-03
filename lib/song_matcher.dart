@@ -13,6 +13,10 @@ final _creditWords = RegExp(r'[\p{L}\p{N}]+', unicode: true);
 final _leadingAlbumNumber = RegExp(
   r'^([一二三四五六七八九]?十[一二三四五六七八九]?)(?=[\u3400-\u9fff])',
 );
+final _translatedAlbumSuffix = RegExp(
+  r'\s*\(([\u3400-\u9fff][\u3400-\u9fff\s·]+)\)\s*$',
+);
+final _albumTitleBoundary = RegExp(r'^[\s:/–—-]');
 const _kana = KanaKit();
 
 Iterable<String> _artistNames(String value) sync* {
@@ -276,8 +280,38 @@ class _Matcher {
     }
   }
 
-  int _albumMatch(_Track track) =>
-      _album.bestMatch(track.albums.map(_albumText));
+  late final _normalizedAlbum = unicode.nfkc(query.album).toLowerCase().trim();
+  late final _translatedAlbum = _translatedAlbumSuffix.firstMatch(
+    _normalizedAlbum,
+  );
+
+  int _albumMatch(_Track track) {
+    final direct = _album.bestMatch(track.albums.map(_albumText));
+    final translation = _translatedAlbum;
+    if (direct >= 2 || translation == null || _albumTitle.version != null) {
+      return direct;
+    }
+
+    // Recognize a shortened bilingual album label only when the catalog song
+    // confirms both halves. A generic album prefix alone is too weak.
+    final shortName = _normalizedAlbum
+        .substring(0, translation.start)
+        .trimRight();
+    if (_Name(shortName).matches(track.titleInfo.first.name) < 2 ||
+        _Name(translation[1]!).bestMatch(track.titles) < 2) {
+      return direct;
+    }
+    final album = unicode
+        .nfkc(track.albums.firstOrNull ?? '')
+        .toLowerCase()
+        .trim();
+    return album == shortName ||
+            (album.startsWith(shortName) &&
+                _albumTitleBoundary.hasMatch(album.substring(shortName.length)))
+        ? 2
+        : direct;
+  }
+
   String get leadArtist =>
       _artistParts.firstOrNull?.skip(1).firstOrNull ??
       _artistParts.firstOrNull?.first ??
@@ -444,13 +478,12 @@ class _Matcher {
   }
 
   bool _sameCommentGroup(_Track first, _Track other) {
-    if (_trackVersion(first) != _trackVersion(other)) return false;
+    final version = _trackVersion(first);
+    if (version != _trackVersion(other)) return false;
     if (first.recording != null && first.recording == other.recording) {
       return true;
     }
-    if (first.rightsHolder == null ||
-        first.rightsHolder != other.rightsHolder ||
-        !first.artistIds.any(other.artistIds.contains) ||
+    if (!first.artistIds.any(other.artistIds.contains) ||
         _Name(first.titles.first).matches(_Name(other.titles.first)) < 2) {
       return false;
     }
@@ -462,35 +495,72 @@ class _Matcher {
           first.albums.firstOrNull ?? '',
         ).matches(_Name(other.albums.firstOrNull ?? '')) >=
         2;
-    return !sameAlbum ||
-        first.releaseSlot == null ||
-        other.releaseSlot == null ||
-        first.releaseSlot == other.releaseSlot;
+    if (sameAlbum &&
+        first.releaseSlot != null &&
+        other.releaseSlot != null &&
+        first.releaseSlot != other.releaseSlot) {
+      return false;
+    }
+    if (first.rightsHolder != null &&
+        first.rightsHolder == other.rightsHolder) {
+      return true;
+    }
+
+    // Different catalog uploads can disagree on rights or encoding. When both
+    // match the requested length and the same verified credits, allow a tie.
+    return (version == null || version == _Version.radio) &&
+        first.identity != null &&
+        first.identity!.artistIds == other.identity?.artistIds &&
+        _artistScore(first) >= .93 &&
+        _artistScore(other) >= .93 &&
+        (_durationDifference(first) ?? double.infinity) <= 2 &&
+        (_durationDifference(other) ?? double.infinity) <= 2;
   }
 
   _Match? best(Iterable<_Track> tracks, {bool allowCatalogPreference = false}) {
-    final ranked = tracks.map(_score).nonNulls.toList()
-      ..sort((a, b) {
-        final score = b.score.compareTo(a.score);
-        if (score != 0) return score;
-        final popularity = (b.track.popularity ?? 0).compareTo(
-          a.track.popularity ?? 0,
-        );
-        if (popularity != 0) return popularity;
-        final rank = (_searchRanks[a.track.id] ?? 999).compareTo(
-          _searchRanks[b.track.id] ?? 999,
-        );
-        return rank != 0 ? rank : a.track.id.compareTo(b.track.id);
-      });
+    final ranked = tracks.map(_score).nonNulls.toList();
+    if (_version == null &&
+        ranked.any(
+          (candidate) =>
+              _trackVersion(candidate.track) == null &&
+              candidate.title >= .94 &&
+              candidate.artist >= .9 &&
+              (_durationDifference(candidate.track) ?? double.infinity) <= 2,
+        ) &&
+        !radioSearchUseful(tracks)) {
+      // Length agrees with an unmarked studio recording. A radio label on a
+      // different entry isn't evidence that the listener asked for an edit.
+      ranked.removeWhere(
+        (candidate) => _trackVersion(candidate.track) == _Version.radio,
+      );
+    }
+    ranked.sort((a, b) {
+      final score = b.score.compareTo(a.score);
+      if (score != 0) return score;
+      final popularity = (b.track.popularity ?? 0).compareTo(
+        a.track.popularity ?? 0,
+      );
+      if (popularity != 0) return popularity;
+      final rank = (_searchRanks[a.track.id] ?? 999).compareTo(
+        _searchRanks[b.track.id] ?? 999,
+      );
+      return rank != 0 ? rank : a.track.id.compareTo(b.track.id);
+    });
     if (ranked.isEmpty) return null;
     final top = ranked.first;
     final nearby = ranked
         .skip(1)
         .takeWhile((candidate) => top.score - candidate.score <= 3);
-    final alternatives = nearby
-        .where((candidate) => _sameCommentGroup(top.track, candidate.track))
-        .toList();
-    if (nearby.length != alternatives.length) {
+    final alternatives = <_Candidate>[];
+    final conflictingTies = <_Candidate>[];
+    for (final candidate in nearby) {
+      if (_sameCommentGroup(top.track, candidate.track)) {
+        alternatives.add(candidate);
+      } else if (top.score - candidate.score < .01) {
+        conflictingTies.add(candidate);
+      }
+    }
+    if (conflictingTies.isNotEmpty) {
       // For an unqualified studio query, a clearly dominant original release
       // can beat compilations. Specific recording hints take precedence.
       final popularity = top.track.popularity;
@@ -502,7 +572,7 @@ class _Matcher {
           popularity != null &&
           popularity >= 70 &&
           leadingAlbum.keys.isNotEmpty &&
-          nearby.every((candidate) {
+          conflictingTies.every((candidate) {
             final peer = candidate.track;
             final albumName = peer.albums.firstOrNull;
             return candidate.artist >= .97 &&
@@ -512,13 +582,14 @@ class _Matcher {
                 albumName != null &&
                 leadingAlbum.matches(_Name(albumName)) < 2;
           });
-      return dominantRelease ? (candidates: [top], confident: false) : null;
+      if (!dominantRelease) return null;
     }
 
     final difference = _durationDifference(top.track);
     final album = _albumMatch(top.track);
     final confident =
         alternatives.isEmpty &&
+        conflictingTies.isEmpty &&
         top.score >= 90 &&
         top.title >= .96 &&
         top.artist >= .9 &&
@@ -532,4 +603,11 @@ class _Matcher {
         _titleScore(track) >= .86 &&
         (query.artist.isEmpty || _artistScore(track) >= .86),
   );
+
+  String rejectionReason(Iterable<_Track> tracks) {
+    if (!hasPlausibleIdentity(tracks)) return 'no_candidate';
+    return tracks.any((track) => _score(track) != null)
+        ? 'ambiguous_recording'
+        : 'below_threshold';
+  }
 }
