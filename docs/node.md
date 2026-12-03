@@ -2,7 +2,7 @@
 
 [返回 README](../README.md) · [接口](api.md) · [配置](configuration.md)
 
-需要 Node.js 22 或更新版本。以下命令在仓库根目录运行，不需要 Dart、Docker 或 Cloudflare 账户。
+需要 Node.js 22 或更新版本。以下命令在仓库根目录运行，不需要 Dart 或 Cloudflare 账户。需要先部署 api-enhanced，可使用 Docker 或上游支持的其他运行方式。
 
 ## 运行 HTTP 服务
 
@@ -12,7 +12,7 @@ npm run build
 npm start
 ```
 
-默认监听 `0.0.0.0:8383`，请求地址为 `http://localhost:8383/comments`。外部设备使用服务器的 IP 或域名，确保对应端口可达。停止服务使用 `Ctrl+C`，长期运行可交给系统服务管理器或进程管理器。
+默认上游为 `http://127.0.0.1:3000`，其他地址设置 `WYY_API_BASE_URL`。服务监听 `0.0.0.0:8383`，请求地址为 `http://localhost:8383/comments`。外部设备使用服务器的 IP 或域名，确保对应端口可达。停止服务使用 `Ctrl+C`，长期运行可交给系统服务管理器或进程管理器。
 
 使用环境文件：
 
@@ -49,7 +49,10 @@ npm install /absolute/path/music-review-api-1.4.0.tgz
 ```ts
 import { createReviewApi } from "music-review-api";
 
-const api = createReviewApi({ mapEmoji: true });
+const api = createReviewApi({
+  upstream: "http://127.0.0.1:3000",
+  mapEmoji: true,
+});
 const url = new URL("https://example.test/comments");
 url.search = new URLSearchParams({
   title: "歌曲名称",
@@ -62,17 +65,16 @@ console.log(response.status, await response.json());
 
 `api.fetch()` 接受标准 `Request`，返回标准 `Response`，可嵌入自己的路由适配层；示例域名只是请求对象的地址，不是上游。建议复用实例，让内存缓存和进行中的请求合并生效。
 
-| `ReviewApiOptions`     | 用途                                              |
-| ---------------------- | ------------------------------------------------- |
-| `upstream`             | 外部 api-enhanced 根地址；省略时直连              |
-| `username`、`password` | 访问令牌输入，默认空                              |
-| `mapEmoji`             | 默认 `true`                                       |
-| `aliases`              | `SongAliases`、JSON 文本或以歌曲 ID 为键的对象    |
-| `neteaseCookie`        | 直连 Cookie                                       |
-| `cursorSecret`         | 非空稳定签名密钥                                  |
-| `log`                  | 日志回调；模块默认不输出，HTTP 入口会写入控制台   |
-| `fetcher`              | 自定义标准 `fetch` 实现，需支持 AbortSignal       |
-| `transport`            | 完整替换上游传输层，需实现导出的 `Transport` 接口 |
+| `ReviewApiOptions`     | 用途                                                  |
+| ---------------------- | ----------------------------------------------------- |
+| `upstream`             | api-enhanced 根地址；省略时为 `http://127.0.0.1:3000` |
+| `username`、`password` | 访问令牌输入，默认空                                  |
+| `mapEmoji`             | 默认 `true`                                           |
+| `aliases`              | `SongAliases`、JSON 文本或以歌曲 ID 为键的对象        |
+| `cursorSecret`         | 非空稳定签名密钥                                      |
+| `log`                  | 日志回调；模块默认不输出，HTTP 入口会写入控制台       |
+| `fetcher`              | 自定义标准 `fetch` 实现，需支持 AbortSignal           |
+| `transport`            | 完整替换上游传输层，需实现导出的 `Transport` 接口     |
 
 `createReviewApi()` 不自动读取进程环境或配置文件。如需从环境构建：
 
@@ -83,11 +85,13 @@ const api = createReviewApi(optionsFromEnv(process.env));
 
 `optionsFromEnv` 不读取 `PORT`、`config.conf` 或别名文件；这些由 Node.js HTTP 入口处理。模块层直接提供解析后的 `aliases` 即可。
 
-其他导出包括 `ReviewApi`、`SongLookup`、`SongAliases`、`NeteaseTransport`、`ApiEnhancedTransport`、`mapCommentEmoji`、`mapCommentListEmoji`、`emojiMap` 和类型声明。底层查找入口示例：
+其他导出包括 `ReviewApi`、`SongLookup`、`SongAliases`、`ApiEnhancedTransport`、`mapCommentEmoji`、`mapCommentListEmoji`、`emojiMap` 和类型声明。底层查找入口示例：
 
 ```ts
-import { SongLookup, NeteaseTransport } from "music-review-api";
-const lookup = new SongLookup(new NeteaseTransport());
+import { SongLookup, ApiEnhancedTransport } from "music-review-api";
+const lookup = new SongLookup(
+  new ApiEnhancedTransport("http://127.0.0.1:3000"),
+);
 const id = await lookup.find({
   title: "歌曲名称",
   artist: "艺人名称",

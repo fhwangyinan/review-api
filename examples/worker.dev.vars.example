@@ -2,6 +2,6 @@
 REVIEW_API_MAP_EMOJI=true
 API_USERNAME=
 API_PASSWORD=
-# WYY_API_BASE_URL=https://your-api-enhanced.example.com
-# NETEASE_COOKIE=your-cookie
+# Required: replace with an api-enhanced URL reachable by the Worker.
+WYY_API_BASE_URL=https://your-api-enhanced.example.com
 # CURSOR_SECRET=replace-with-a-long-random-value

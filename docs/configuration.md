@@ -4,19 +4,18 @@
 
 ## 运行时变量
 
-| 变量                   | 默认                   | 作用与适用环境                                                  |
-| ---------------------- | ---------------------- | --------------------------------------------------------------- |
-| `WYY_API_BASE_URL`     | 空，直接连接网易云     | Node.js / Docker / Workers；外部 api-enhanced 的 HTTP(S) 根地址 |
-| `API_USERNAME`         | 空                     | 访问令牌计算字段；与密码都为空时不鉴权                          |
-| `API_PASSWORD`         | 空                     | 任一鉴权字段非空即启用鉴权，不是 Basic Auth                     |
-| `REVIEW_API_MAP_EMOJI` | 开启                   | `false`、`0`、`off`、`no` 关闭；忽略大小写与两端空白            |
-| `NETEASE_COOKIE`       | 未配置                 | 直连网易云的可选 Cookie；不转发到 api-enhanced                  |
-| `CURSOR_SECRET`        | 根据鉴权与上游配置派生 | 可选的非空分页 HMAC 密钥；多个实例保持相同                      |
-| `SONG_ALIASES_JSON`    | 未配置                 | 以歌曲 ID 为键的别名 JSON 文本                                  |
-| `SONG_ALIASES_FILE`    | 未配置                 | 仅 Node.js / Docker；别名 JSON 文件路径，优先于 JSON 变量       |
-| `PORT`                 | `8383`                 | 仅 Node.js / Docker；HTTP 监听端口，绑定 `0.0.0.0`              |
+| 变量                   | 默认                                                      | 作用与适用环境                                                  |
+| ---------------------- | --------------------------------------------------------- | --------------------------------------------------------------- |
+| `WYY_API_BASE_URL`     | Node.js / Docker 为 `http://127.0.0.1:3000`；Workers 必填 | Node.js / Docker / Workers；外部 api-enhanced 的 HTTP(S) 根地址 |
+| `API_USERNAME`         | 空                                                        | 访问令牌计算字段；与密码都为空时不鉴权                          |
+| `API_PASSWORD`         | 空                                                        | 任一鉴权字段非空即启用鉴权，不是 Basic Auth                     |
+| `REVIEW_API_MAP_EMOJI` | 开启                                                      | `false`、`0`、`off`、`no` 关闭；忽略大小写与两端空白            |
+| `CURSOR_SECRET`        | 根据鉴权与上游配置派生                                    | 可选的非空分页 HMAC 密钥；多个实例保持相同                      |
+| `SONG_ALIASES_JSON`    | 未配置                                                    | 以歌曲 ID 为键的别名 JSON 文本                                  |
+| `SONG_ALIASES_FILE`    | 未配置                                                    | 仅 Node.js / Docker；别名 JSON 文件路径，优先于 JSON 变量       |
+| `PORT`                 | `8383`                                                    | 仅 Node.js / Docker；HTTP 监听端口，绑定 `0.0.0.0`              |
 
-`WYY_API_BASE_URL` 去掉两端空白后为空则直连。不要填本服务自己的地址或具体的 `/search` 路径。外部上游需要支持歌曲/艺人/专辑搜索、详情、目录和评论等接口；普通的 JSON 评论数组或 HTML 页面不能代替 api-enhanced。
+`WYY_API_BASE_URL` 会去掉两端空白。Node.js 与模块调用未配置时使用本地 api-enhanced 默认地址；Workers 未配置时返回 HTTP 500 和明确的缺少上游配置提示。不要填本服务自己的地址或具体的 `/search` 路径。api-enhanced 需要支持歌曲/艺人/专辑搜索、详情、目录和评论等接口；普通的 JSON 评论数组或 HTML 页面不能代替 api-enhanced。
 
 `CURSOR_SECRET` 不需要设置也能分页；如需自行配置，使用非空随机值，不要用空字符串占位。修改密钥会使旧游标失效；没有自定义密钥时，修改鉴权或上游标识同样会改变签名。
 
@@ -40,7 +39,7 @@ Node.js 会读取**当前工作目录**的 `config.conf`。文件可不存在，
 default_port=8383
 username=
 password=
-wyy_api_base_url=
+wyy_api_base_url=http://127.0.0.1:3000
 ```
 
 只支持上述四个键。进程环境变量优先，显式空值也优先。例如 `API_USERNAME=""` 会覆盖文件里的用户名。Docker 示例已经注入空鉴权变量，想使用文件里的鉴权时需要移除对应的环境变量，或直接用环境变量配置。

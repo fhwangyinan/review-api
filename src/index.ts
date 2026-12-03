@@ -12,5 +12,4 @@ export {
   type Transport,
   type UpstreamResponse,
 } from "./transport.js";
-export { NeteaseTransport, type NeteaseOptions } from "./netease.js";
 export { optionsFromEnv, type Env } from "./config.js";

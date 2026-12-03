@@ -12,7 +12,6 @@ import {
   type Transport,
   type UpstreamResponse,
 } from "./transport.js";
-import { NeteaseTransport } from "./netease.js";
 export interface ReviewApiOptions {
   upstream?: string;
   username?: string;
@@ -21,7 +20,6 @@ export interface ReviewApiOptions {
   aliases?: SongAliases | string | Record<string, unknown>;
   transport?: Transport;
   fetcher?: typeof fetch;
-  neteaseCookie?: string;
   cursorSecret?: string;
   log?: (message: string) => void;
 }
@@ -63,7 +61,7 @@ export class ReviewApi {
   private readonly cursorSecret?: string;
   private readonly log: (message: string) => void;
   constructor(options: ReviewApiOptions = {}) {
-    this.upstream = options.upstream ?? "netease:direct";
+    this.upstream = options.upstream ?? "http://127.0.0.1:3000";
     this.username = options.username ?? "";
     this.password = options.password ?? "";
     this.mapEmoji = options.mapEmoji ?? true;
@@ -71,12 +69,7 @@ export class ReviewApi {
     this.log = options.log ?? (() => {});
     this.transport =
       options.transport ??
-      (this.upstream === "netease:direct"
-        ? new NeteaseTransport({
-            cookie: options.neteaseCookie,
-            fetcher: options.fetcher,
-          })
-        : new ApiEnhancedTransport(this.upstream, options.fetcher));
+      new ApiEnhancedTransport(this.upstream, options.fetcher);
     const aliases =
       options.aliases instanceof SongAliases
         ? options.aliases

@@ -2,7 +2,11 @@
 
 [返回 README](../README.md) · [接口](api.md) · [配置](configuration.md) · [排错](troubleshooting.md)
 
-默认直连网易云，无需 Docker、服务器、数据库或单独部署 api-enhanced。已有上游也可以通过 `WYY_API_BASE_URL` 接入。
+Worker 负责评论匹配和对外接口，通过 `WYY_API_BASE_URL` 请求独立的 api-enhanced。先准备一个可以从 Cloudflare 网络访问的 api-enhanced 服务，再部署本项目。Worker 不能代替 api-enhanced；上游部署方法见 [Docker 教程](docker.md) 和 [api-enhanced 文档](https://github.com/neteasecloudmusicapienhanced/api-enhanced)。
+
+```text
+客户端 → Worker → api-enhanced → 网易云
+```
 
 ## Fork 后自动部署
 
@@ -19,27 +23,27 @@
 | 部署命令 / Deploy command | `npm run deploy`          |
 | 构建变量 `NODE_VERSION`   | `22`                      |
 
-6. 开始部署。Git 集成负责部署授权，无需把 Cloudflare API Token 提交到仓库。成功后复制控制台提供的 `workers.dev` 地址。
+6. 开始部署。Git 集成负责部署授权，无需把 Cloudflare API Token 提交到仓库。成功后复制控制台提供的 `workers.dev` 地址，并继续设置下面必填的上游变量。
 
 界面名称可能因控制台语言变化，以 [GitHub 集成](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) 和 [构建配置](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) 官方说明为准。
 
 ## 运行时配置
 
-进入 Worker 的 **Settings → Variables and Secrets**，按需添加变量并保存/部署。这些是运行时配置，不能只放在构建环境的 Build variables 中。
+进入 Worker 的 **Settings → Variables and Secrets**，先添加必填的上游地址，再按需添加其他变量并保存/部署。这些是运行时配置，不能只放在构建环境的 Build variables 中。
 
-| 配置                           | 建议                                        |
-| ------------------------------ | ------------------------------------------- |
-| 无额外配置                     | 默认直连、表情映射开启、无访问令牌          |
-| `API_USERNAME`、`API_PASSWORD` | 分享给朋友时可使用访问令牌；密码设为 Secret |
-| `NETEASE_COOKIE`               | 可选 Secret，仅直连模式使用                 |
-| `CURSOR_SECRET`                | 可选 Secret，使用非空随机字符串并保持稳定   |
-| `REVIEW_API_MAP_EMOJI`         | `false` 关闭映射，默认开启                  |
-| `SONG_ALIASES_JSON`            | JSON 文本形式的自定义别名                   |
-| `WYY_API_BASE_URL`             | 默认留空；填写后请求外部 api-enhanced       |
+| 配置                           | 建议                                                 |
+| ------------------------------ | ---------------------------------------------------- |
+| `WYY_API_BASE_URL`             | **必填**，如 `https://your-api-enhanced.example.com` |
+| `API_USERNAME`、`API_PASSWORD` | 分享给朋友时可使用访问令牌；密码设为 Secret          |
+| `CURSOR_SECRET`                | 可选 Secret，使用非空随机字符串并保持稳定            |
+| `REVIEW_API_MAP_EMOJI`         | `false` 关闭映射，默认开启                           |
+| `SONG_ALIASES_JSON`            | JSON 文本形式的自定义别名                            |
+
+未设置或留空的 `WYY_API_BASE_URL` 会得到 HTTP `500` 配置错误，不会自动访问网易云。Cookie 与登录由 api-enhanced 管理。
 
 格式、默认值和优先级见 [完整配置表](configuration.md)。Worker 不读取 `config.conf`、`SONG_ALIASES_FILE` 或生产环境中的本地 `.env`。
 
-`wrangler.jsonc` 使用 `keep_vars: true`，未在配置文件中声明的控制台变量可在后续部署时保留。不要在 fork 中提交 Cookie、密码或分页密钥。Secret 的管理方式见 [官方说明](https://developers.cloudflare.com/workers/configuration/secrets/)。
+`wrangler.jsonc` 使用 `keep_vars: true`，未在配置文件中声明的控制台变量可在后续部署时保留。不要在 fork 中提交密码或分页密钥。Secret 的管理方式见 [官方说明](https://developers.cloudflare.com/workers/configuration/secrets/)。
 
 ## 验证与接入
 
@@ -47,9 +51,9 @@
 curl -i 'https://music-review-api.example.workers.dev/comments'
 ```
 
-把示例域名替换成自己的地址。未开启鉴权时应得到 `400` 和 `title is required`；开启后应得到 `403` 和 `missing token`。这两种结果都说明 Worker 入口可以访问。
+把示例域名替换成自己的地址。先完成上游变量配置，未开启鉴权时应得到 `400` 和 `title is required`；开启后应得到 `403` 和 `missing token`。这两种结果都说明 Worker 入口可以访问。
 
-再使用 [README 请求示例](../README.md#发送请求)，添加真实歌名、艺人和秒数。开启鉴权时按 [接口文档](api.md#鉴权) 携带令牌。直连模式计算令牌使用 `netease:direct` 作为上游标识，不使用 Worker 域名。
+再使用 [README 请求示例](../README.md#发送请求)，添加真实歌名、艺人和秒数。开启鉴权时按 [接口文档](api.md#鉴权) 携带令牌。计算令牌使用实际配置的 api-enhanced 地址作为上游标识，不使用 Worker 域名。
 
 客户端应将完整的 `/comments` 地址作为接口端点。若客户端只支持旧接口，则使用域名根路径 `/` 及旧参数。自定义域名可在 Worker 的域名/路由设置中添加，见 [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
 
@@ -69,7 +73,7 @@ cp examples/worker.dev.vars.example .dev.vars
 npm run dev
 ```
 
-访问终端显示的本地地址（通常是 `http://localhost:8787/comments`）。`.dev.vars` 已被 Git 忽略，只供本地开发使用。不要将它视为生产变量的同步机制。
+先编辑 `.dev.vars` 的 `WYY_API_BASE_URL`，本地开发可用 `http://127.0.0.1:3000`，生产必须是 Cloudflare 可访问的地址。再访问终端显示的本地地址（通常是 `http://localhost:8787/comments`）。`.dev.vars` 已被 Git 忽略，只供本地开发使用。不要将它视为生产变量的同步机制。
 
 从本机直接部署：
 

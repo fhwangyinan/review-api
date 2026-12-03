@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { access } from "node:fs/promises";
 import { once } from "node:events";
 
 assert.equal("ＡＢＣ".normalize("NFKC"), "ABC");
-const key = Buffer.from("0123456789abcdef");
-const cipher = createCipheriv("aes-128-ecb", key, null);
-const encrypted = Buffer.concat([cipher.update("加密检查"), cipher.final()]);
-const decipher = createDecipheriv("aes-128-ecb", key, null);
-assert.equal(
-  Buffer.concat([decipher.update(encrypted), decipher.final()]).toString(),
-  "加密检查",
-);
 
 const upstream = createServer((request, response) => {
   response.setHeader("Content-Type", "application/json");
@@ -126,5 +117,5 @@ for (let attempt = 0; attempt < 3; attempt++) {
 }
 if (tlsError) throw tlsError;
 console.log(
-  "Runtime passed: Unicode, AES, comment matching, emoji, pagination, DNS and HTTPS certificates",
+  "Runtime passed: Unicode, api-enhanced matching, emoji, signed pagination, DNS and HTTPS certificates",
 );

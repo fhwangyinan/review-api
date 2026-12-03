@@ -132,18 +132,18 @@ for (let page = 1; ; page++) {
 API_USERNAME + API_PASSWORD + 上游标识
 ```
 
-- 直连：上游标识固定为 `netease:direct`。
-- 外部 api-enhanced：使用有效的 `WYY_API_BASE_URL`。运行时去掉两端空白，但**保留结尾的斜杠**参与计算。
+- 使用有效的 `WYY_API_BASE_URL`。运行时去掉两端空白，但**保留结尾的斜杠**参与计算。
+- Node.js / 模块未配置地址时：`http://127.0.0.1:3000`。
 - 默认双服务 Compose：上游标识是 `http://api-enhanced:3000`，不是浏览器访问的地址。
 
-使用 Node.js 计算直连令牌：
+使用 Node.js 计算默认 Compose 部署的令牌：
 
 ```bash
 API_USERNAME=friend API_PASSWORD='your-password' node --input-type=module -e \
-  "import {createHash} from 'node:crypto'; console.log(createHash('sha256').update(process.env.API_USERNAME+process.env.API_PASSWORD+'netease:direct').digest('hex'))"
+  "import {createHash} from 'node:crypto'; console.log(createHash('sha256').update(process.env.API_USERNAME+process.env.API_PASSWORD+'http://api-enhanced:3000').digest('hex'))"
 ```
 
-外部模式将代码中的 `netease:direct` 替换为实际上游字符串；也可以在自己的程序中用 `optionsFromEnv` 和 `createReviewApi`，读取 `api.token`。
+其他部署将代码中的 `http://api-enhanced:3000` 替换为实际上游字符串；也可以在自己的程序中用 `optionsFromEnv` 和 `createReviewApi`，读取 `api.token`。
 
 现代接口可使用请求头：
 
@@ -200,14 +200,14 @@ curl -G 'http://localhost:8383/' \
 
 ## 状态码与错误
 
-| HTTP  | 含义                                         | 建议                                  |
-| ----- | -------------------------------------------- | ------------------------------------- |
-| `200` | 请求成功，可能为空评论                       | 根据 `hasMore` 决定是否翻页           |
-| `400` | 缺歌名、排序/页码错误、签名游标无效等        | 检查参数；游标错误时重载第一页        |
-| `403` | 缺少或错误的访问令牌                         | 核对计算用的上游字符串及鉴权配置      |
-| `404` | 路径或请求方法不支持                         | 使用 `GET /comments` 或兼容的 `GET /` |
-| `500` | Node 请求处理异常，或 Workers 配置无法初始化 | 检查配置与运行日志                    |
-| `502` | 上游失败或返回格式不符合要求                 | 检查上游连通性与响应内容              |
-| `504` | 现代接口六秒查询/回退预算耗尽                | 检查网络和冷缓存查询耗时，稍后重试    |
+| HTTP  | 含义                                                  | 建议                                  |
+| ----- | ----------------------------------------------------- | ------------------------------------- |
+| `200` | 请求成功，可能为空评论                                | 根据 `hasMore` 决定是否翻页           |
+| `400` | 缺歌名、排序/页码错误、签名游标无效等                 | 检查参数；游标错误时重载第一页        |
+| `403` | 缺少或错误的访问令牌                                  | 核对计算用的上游字符串及鉴权配置      |
+| `404` | 路径或请求方法不支持                                  | 使用 `GET /comments` 或兼容的 `GET /` |
+| `500` | Node 请求处理异常，或 Workers 缺少/无法初始化上游配置 | 检查配置与运行日志                    |
+| `502` | 上游失败或返回格式不符合要求                          | 检查上游连通性与响应内容              |
+| `504` | 现代接口六秒查询/回退预算耗尽                         | 检查网络和冷缓存查询耗时，稍后重试    |
 
-现代接口错误通常是 `{"error":"错误信息"}`。兼容保留的 `api-enhanced request failed` 文案也可能出现在直连失败时，并不表示一定配置了 api-enhanced。未知路径/方法返回纯文本 `Page not found`。不要假定所有非 200 响应都是 JSON。
+现代接口错误通常是 `{"error":"错误信息"}`。`api-enhanced request failed` 表示上游请求失败或数据格式不符合接口要求。未知路径/方法返回纯文本 `Page not found`。不要假定所有非 200 响应都是 JSON。

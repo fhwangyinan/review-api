@@ -4,4 +4,4 @@
 default_port=8383
 username=
 password=
-wyy_api_base_url=
+wyy_api_base_url=http://127.0.0.1:3000

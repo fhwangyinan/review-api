@@ -8,9 +8,9 @@
 curl -i http://localhost:8383/comments
 ```
 
-地址换成自己的服务。未开启鉴权时 `400` / `title is required` 是正常结果；开启后无令牌是 `403` / `missing token`。这只是验证入口，不会查上游。连接被拒绝、TLS 失败、HTML 页面、代理 404 等应先排查端口、容器启动、域名和路由。
+地址换成自己的服务。未开启鉴权时 `400` / `title is required` 是正常结果；开启后无令牌是 `403` / `missing token`。这只是验证入口，不会查上游。连接被拒绝、TLS 失败、HTML 页面、代理 404 等应先排查端口、容器启动、域名和路由。Workers 未配置 `WYY_API_BASE_URL` 时会返回 HTTP `500` 和缺少上游的提示，先补齐运行时变量。
 
-Docker 日志：直连用 `docker compose -f compose.direct.yaml logs --tail=100 review-api`；双服务用 `docker compose logs --tail=100 review-api api-enhanced`。Workers 查看控制台运行日志和构建日志；Node.js 查看启动进程的标准输出。
+Docker 日志：`docker compose logs --tail=100 review-api api-enhanced`。Workers 查看控制台运行日志和构建日志；Node.js 查看启动进程的标准输出。
 
 ## 请求成功但没有评论
 
@@ -28,15 +28,14 @@ Docker 日志：直连用 `docker compose -f compose.direct.yaml logs --tail=100
 
 先查看实际 HTTP 响应，不要只看客户端概括。常见原因：
 
-| 表现                                     | 检查                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------ |
-| 返回 HTML 或跳转页                       | 地址是否填成网页、登录页、网关提示；代理是否要求额外认证           |
-| 根路径正常，但客户端找不到 `comments`    | 是否使用了旧版 `/`，旧响应是 `{code,msg,body}`                     |
-| `/comments` 收到旧参数                   | 换成 `title` / `artist`，或继续使用旧根路径                        |
-| 配置外部上游后失败                       | `WYY_API_BASE_URL` 应是 api-enhanced 根地址，不是评论服务本身      |
-| 容器外能访问，容器内失败                 | `localhost` 是否指向了错误容器；DNS、Docker 网络和上游端口是否可达 |
-| 刚启动偶尔失败                           | api-enhanced 是否已经就绪；`depends_on` 不等待应用就绪             |
-| 直连也提示 `api-enhanced request failed` | 这是兼容保留的通用错误文案，仍需检查实际直连网络和上游返回         |
+| 表现                                  | 检查                                                               |
+| ------------------------------------- | ------------------------------------------------------------------ |
+| 返回 HTML 或跳转页                    | 地址是否填成网页、登录页、网关提示；代理是否要求额外认证           |
+| 根路径正常，但客户端找不到 `comments` | 是否使用了旧版 `/`，旧响应是 `{code,msg,body}`                     |
+| `/comments` 收到旧参数                | 换成 `title` / `artist`，或继续使用旧根路径                        |
+| 配置外部上游后失败                    | `WYY_API_BASE_URL` 应是 api-enhanced 根地址，不是评论服务本身      |
+| 容器外能访问，容器内失败              | `localhost` 是否指向了错误容器；DNS、Docker 网络和上游端口是否可达 |
+| 刚启动偶尔失败                        | api-enhanced 是否已经就绪；`depends_on` 不等待应用就绪             |
 
 外部上游可单独测试：
 
@@ -47,7 +46,7 @@ curl -G 'http://你的上游地址:3000/search' \
   --data-urlencode 'limit=1'
 ```
 
-应是 api-enhanced 的 JSON 响应，歌曲列表位于对应搜索结果结构中。单独返回一个评论数组的服务不能充当完整的搜索/目录/评论上游。直连网络受限时，可以部署到网络可达的环境，或配置能访问的外部 api-enhanced。
+应是 api-enhanced 的 JSON 响应，歌曲列表位于对应搜索结果结构中。单独返回一个评论数组的服务不能充当完整的搜索/目录/评论上游。评论服务只访问配置的 api-enhanced；上游连接网易云的网络、协议或登录问题，应在 api-enhanced 一侧检查。
 
 ## HTTP 504 或 Workers 资源超限
 
@@ -59,7 +58,7 @@ Workers CPU/子请求超限与上游网络超时不同，前者可能由平台�
 
 令牌不是用户名或密码本身，也不是 `Basic base64(...)`。按 [鉴权文档](api.md#鉴权) 重算 SHA-256：
 
-- 直连模式用 `netease:direct`。
+- Node.js / 模块默认用 `http://127.0.0.1:3000`。
 - 默认双服务 Compose 用 `http://api-enhanced:3000`。
 - 保留外部上游配置末尾的斜杠，计算时的字符串与运行时一致。
 - Compose `.env` 用 `REVIEW_API_USERNAME` / `REVIEW_API_PASSWORD`，Workers / Node.js 用 `API_USERNAME` / `API_PASSWORD`。
@@ -89,6 +88,8 @@ Workers CPU/子请求超限与上游网络超时不同，前者可能由平台�
 ## Cloudflare 构建失败
 
 检查是否选了 Workers 流程，根目录为仓库根目录，Node.js 为 22，构建 `npm ci && npm run check`，部署 `npm run deploy`。Worker 控制台名称与 `wrangler.jsonc` 的 `name` 保持一致；不要填写静态站点输出目录。
+
+构建成功但请求返回 `WYY_API_BASE_URL is required` 时，在 Worker 的运行时 Variables and Secrets 配置可访问的 api-enhanced 地址；不是 Build variables，也不能使用只在 NAS 局域网可达的地址。
 
 Fork 后连接的是自己的仓库和生产分支。运行时变量与构建变量分开配置；同步 fork 后查看新部署是否成功，而不是只看 GitHub 提交是否存在。详见 [Workers 教程](workers.md)。
 

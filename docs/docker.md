@@ -4,27 +4,7 @@
 
 需要 Docker Engine 和 Docker Compose 插件（命令为 `docker compose`）。Linux 服务器、NAS、Docker Desktop 均可使用，镜像支持 `linux/amd64`、`linux/arm64`。
 
-## 方案一：单容器直连
-
-只需要评论接口时，使用 [compose.direct.yaml](../compose.direct.yaml)，服务直接连接网易云：
-
-```bash
-docker compose -f compose.direct.yaml up -d
-docker compose -f compose.direct.yaml logs --tail=100 review-api
-```
-
-无需另起 api-enhanced。使用 `http://宿主机地址:8383/comments` 访问。部署目录不必包含源码，保留 Compose 文件和可选的 `.env` 即可。
-
-也可以不用 Compose：
-
-```bash
-docker run -d --name review-api --restart unless-stopped \
-  -p 8383:8383 \
-  -e REVIEW_API_MAP_EMOJI=true \
-  ghcr.io/fhwangyinan/review-api:latest
-```
-
-## 方案二：同时部署 api-enhanced
+## 同时部署评论服务和 api-enhanced
 
 使用 [compose.yaml](../compose.yaml)：
 
@@ -33,9 +13,11 @@ docker compose up -d
 docker compose logs --tail=100 review-api api-enhanced
 ```
 
-包含 `review-api` 和 `api-enhanced`。评论服务通过内部网络请求 `http://api-enhanced:3000`；宿主机只暴露 `8383`，无需对外开放上游端口。`depends_on` 只控制启动顺序，不保证上游已经就绪；刚启动的短暂失败可稍后重试。
+包含 `review-api` 和 `api-enhanced`。评论服务通过内部网络请求 `http://api-enhanced:3000`；宿主机只暴露 `8383`，无需对外开放上游端口。部署目录不必包含源码，保留 Compose 文件和可选的 `.env` 即可。
 
-api-enhanced 的使用方式和部署配置见 [上游项目文档](https://github.com/neteasecloudmusicapienhanced/api-enhanced)。本项目的 `NETEASE_COOKIE` 仅影响直连模式；外部模式需要在 api-enhanced 一侧配置登录/Cookie。
+`depends_on` 只控制启动顺序，不保证上游已经就绪；刚启动的短暂失败可稍后重试。api-enhanced 的协议兼容、登录与 Cookie 配置见 [上游项目文档](https://github.com/neteasecloudmusicapienhanced/api-enhanced)，评论服务不接管这些职责。
+
+## 使用已有 api-enhanced
 
 已有 api-enhanced 时，只部署评论容器并设置 `WYY_API_BASE_URL`。例如同一 Docker 网络中：
 
@@ -57,7 +39,6 @@ REVIEW_API_PORT=8383
 REVIEW_API_USERNAME=friend
 REVIEW_API_PASSWORD=replace-with-your-password
 REVIEW_API_MAP_EMOJI=true
-NETEASE_COOKIE=
 ```
 
 `REVIEW_API_PORT` 是宿主机端口，容器内继续使用 `8383`。在 `.env` 修改 `API_USERNAME` 不会替代上面的 `REVIEW_API_USERNAME`：Compose 只转发 YAML 已声明的变量。修改后执行原来的 `up -d` 命令重建容器。
@@ -87,14 +68,12 @@ volumes:
 
 ## 更新、固定版本和回退
 
-直连部署：
-
 ```bash
-docker compose -f compose.direct.yaml pull
-docker compose -f compose.direct.yaml up -d
+docker compose pull
+docker compose up -d
 ```
 
-双服务部署使用 `docker compose pull` 和 `docker compose up -d`。两服务的 `latest` 都会检查更新；`pull_policy: always` 在启动命令执行时生效，**不会定时替换运行中的容器**。
+两服务的 `latest` 都会检查更新；`pull_policy: always` 在启动命令执行时生效，**不会定时替换运行中的容器**。若使用已有上游，只更新自己部署的评论容器。
 
 需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.0`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
 
@@ -106,7 +85,7 @@ docker compose -f compose.direct.yaml up -d
 
 本仓库 Dockerfile 在构建阶段使用 Node.js 和 esbuild，将应用及运行依赖打包成单文件；运行阶段使用 Alpine，仅复制官方 Node 可执行文件，安装必要 C++/atomic 库和 CA 证书。运行镜像不包含 npm、Yarn、TypeScript 编译器、开发依赖、源码映射或测试文件。繁简转换数据、日文转写和 HTTPS 能力继续保留。
 
-同口径实测的压缩层总大小如下；优化结果来自 [源码构建验证](https://github.com/fhwangyinan/review-api/actions/runs/47142570085)，尚未作为新版本发布：
+首次镜像瘦身的压缩层总大小对比如下；测量来自 [源码构建验证](https://github.com/fhwangyinan/review-api/actions/runs/47142570085)，尚未作为新版本发布：
 
 | 架构  | v1.4.0 已发布镜像 | 优化后源码构建 |   减少 |
 | ----- | ----------------: | -------------: | -----: |
@@ -117,11 +96,13 @@ docker compose -f compose.direct.yaml up -d
 
 CI 的 **Validate TypeScript and Workers** 运行摘要会列出两种架构的压缩层总大小。构建改动进入主分支后，还需要正式发布才能改变 `latest`；现有版本标签不会自动获得新 Dockerfile。
 
-测试当前源码的镜像：
+测试当前源码的镜像，使用从容器内可访问的 api-enhanced 地址：
 
 ```bash
 docker build --pull -t music-review-api:local .
-docker run --rm -p 8383:8383 music-review-api:local
+docker run --rm -p 8383:8383 \
+  -e WYY_API_BASE_URL=http://你的上游地址:3000 \
+  music-review-api:local
 ```
 
 检查体积：

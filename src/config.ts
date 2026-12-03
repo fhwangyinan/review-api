@@ -5,7 +5,6 @@ export interface Env {
   API_PASSWORD?: string;
   REVIEW_API_MAP_EMOJI?: string;
   SONG_ALIASES_JSON?: string;
-  NETEASE_COOKIE?: string;
   CURSOR_SECRET?: string;
 }
 export function optionsFromEnv(env: Env): ReviewApiOptions {
@@ -17,7 +16,6 @@ export function optionsFromEnv(env: Env): ReviewApiOptions {
       env.REVIEW_API_MAP_EMOJI?.trim().toLowerCase() ?? "",
     ),
     aliases: env.SONG_ALIASES_JSON?.trim() || undefined,
-    neteaseCookie: env.NETEASE_COOKIE,
     cursorSecret: env.CURSOR_SECRET,
   };
 }

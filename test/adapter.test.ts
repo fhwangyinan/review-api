@@ -1,120 +1,100 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
-  NeteaseTransport,
+  ApiEnhancedTransport,
   createReviewApi,
+  optionsFromEnv,
   SongAliases,
 } from "../src/index.js";
-import { eapi, weapi, route } from "../src/netease.js";
 import { FixtureTransport, sample } from "./helpers.js";
 import { simplified, traditional, Name } from "../src/names.js";
-test("eapi signs the internal path and encrypts with AES-128-ECB", () => {
-  const data = { id: "34478601", pageSize: 20 },
-    body = eapi("/api/v2/resource/comments", data),
-    decipher = createDecipheriv(
-      "aes-128-ecb",
-      Buffer.from("e82ckenh8dichen8"),
-      null,
-    );
-  const decoded = Buffer.concat([
-    decipher.update(Buffer.from(body.params, "hex")),
-    decipher.final(),
-  ]).toString();
-  const text = JSON.stringify(data),
-    hash = createHash("md5")
-      .update(`nobody/api/v2/resource/commentsuse${text}md5forencrypt`)
-      .digest("hex");
-  assert.equal(
-    decoded,
-    `/api/v2/resource/comments-36cd479b6b5-${text}-36cd479b6b5-${hash}`,
-  );
-});
-test("weapi applies both AES layers and fixed-width raw RSA", () => {
-  const data = { c: '[{"id":34478601}]' },
-    body = weapi(data, "0123456789abcdef");
-  const decrypt = (text: string, key: string) => {
-    const decipher = createDecipheriv(
-      "aes-128-cbc",
-      Buffer.from(key),
-      Buffer.from("0102030405060708"),
-    );
-    return Buffer.concat([
-      decipher.update(Buffer.from(text, "base64")),
-      decipher.final(),
-    ]).toString();
-  };
-  assert.equal(
-    decrypt(decrypt(body.params, "0123456789abcdef"), "0CoJUm6Qyw8W8jud"),
-    JSON.stringify(data),
-  );
-  assert.match(body.encSecKey, /^[0-9a-f]{256}$/);
-});
-test("direct adapter preserves latest and hot comment pagination and all required routes", () => {
-  assert.equal(
-    route("/comment/new", {
-      id: "1",
-      type: "0",
-      sortType: "2",
-      pageNo: "3",
-      pageSize: "20",
-    }).data.cursor,
-    "normalHot#40",
-  );
-  assert.equal(
-    route("/comment/new", { id: "1", sortType: "3", cursor: "1700000000000" })
-      .data.cursor,
-    "1700000000000",
-  );
-  for (const [path, params] of [
-    ["/search", { keywords: "Story" }],
-    ["/cloudsearch", { keywords: "Story" }],
-    ["/song/detail", { ids: "1,2" }],
-    ["/artists", { id: "1" }],
-    ["/artist/album", { id: "1" }],
-    ["/artist/songs", { id: "1" }],
-    ["/album", { id: "1" }],
-    ["/comment/music", { id: "1" }],
-  ] as const)
-    assert.ok(route(path, params).uri.startsWith("/api/"));
-  assert.throws(() => route("/song/detail", { ids: '1],"injected":true' }));
-  assert.throws(() => route("/unknown", {}));
-  assert.throws(() => route("/artists", { id: "1/../../other" }));
-});
-test("direct adapter captures anonymous cookies and decrypts encrypted responses", async () => {
-  let n = 0;
-  const transport = new NeteaseTransport({
-    fetcher: async (_url, init) => {
-      n++;
-      const plaintext = JSON.stringify({ code: 200, result: { songs: [] } }),
-        cipher = createCipheriv(
-          "aes-128-ecb",
-          Buffer.from("e82ckenh8dichen8"),
-          null,
-        );
-      if (n === 2)
-        assert.match(
-          (init!.headers as Record<string, string>).Cookie,
-          /NMTID=visitor/,
-        );
-      return new Response(
-        Buffer.concat([cipher.update(plaintext), cipher.final()]),
-        { headers: { "Set-Cookie": "NMTID=visitor; Path=/; HttpOnly" } },
+
+test("the default service sends plain HTTP API requests only to local api-enhanced", async () => {
+  const requests: URL[] = [];
+  const api = createReviewApi({
+    fetcher: async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin, "http://127.0.0.1:3000");
+      assert.equal(init?.method ?? "GET", "GET");
+      assert.equal(init?.body, undefined);
+      requests.push(url);
+      return Response.json(
+        url.pathname === "/search"
+          ? {
+              code: 200,
+              result: { songs: [sample(8)] },
+            }
+          : {
+              code: 200,
+              data: {
+                comments: [{ content: "[大笑]" }],
+                totalCount: 1,
+                hasMore: false,
+              },
+            },
       );
     },
   });
-  for (let i = 0; i < 2; i++)
-    assert.equal(
-      (
-        await transport.request(
-          "/search",
-          { keywords: "Story" },
-          AbortSignal.timeout(1000),
-        )
-      ).body.code,
-      200,
-    );
+  assert.ok(api.transport instanceof ApiEnhancedTransport);
+  assert.equal(api.upstream, "http://127.0.0.1:3000");
+  const response = await api.fetch(
+    new Request("https://review.test/comments?title=Signal&artist=Artist"),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(((await response.json()) as any).comments[0].content, "😆");
+  assert.deepEqual(
+    requests.map((url) => url.pathname),
+    ["/search", "/comment/new"],
+  );
+  assert.equal(requests[0].searchParams.get("keywords"), "Signal Artist");
+  assert.equal(requests[1].searchParams.get("id"), "8");
 });
+
+test("configured api-enhanced paths and authentication retain the existing upstream identity", async () => {
+  const options = optionsFromEnv({
+    WYY_API_BASE_URL: "  https://upstream.test/prefix/  ",
+    API_USERNAME: "friend",
+    API_PASSWORD: "pass",
+  });
+  const api = createReviewApi({
+    ...options,
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      assert.equal(
+        url.href,
+        "https://upstream.test/prefix/search?keywords=A%26B%2BC",
+      );
+      return Response.json({ code: 200, result: { songs: [] } });
+    },
+  });
+  assert.ok(api.transport instanceof ApiEnhancedTransport);
+  assert.equal(api.upstream, "https://upstream.test/prefix/");
+  assert.equal(
+    api.token,
+    createHash("sha256")
+      .update("friendpasshttps://upstream.test/prefix/")
+      .digest("hex"),
+  );
+  await api.transport.request(
+    "/search",
+    { keywords: "A&B+C" },
+    AbortSignal.timeout(1000),
+  );
+});
+
+test("the removed direct protocol selector is rejected instead of enabling a fallback", () => {
+  assert.throws(
+    () => createReviewApi({ upstream: "netease:direct" }),
+    /HTTP\(S\)/,
+  );
+  assert.equal(optionsFromEnv({ WYY_API_BASE_URL: "   " }).upstream, undefined);
+  assert.equal(
+    createReviewApi(optionsFromEnv({})).upstream,
+    "http://127.0.0.1:3000",
+  );
+});
+
 test("deduplicates concurrent lookup and comment pages", async () => {
   const transport = new FixtureTransport({
       searchTracks: [sample(8)],
