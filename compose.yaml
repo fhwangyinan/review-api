@@ -1,0 +1,16 @@
+services:
+  review-api:
+    image: ghcr.io/fhwangyinan/review_api:1.1.0
+    restart: unless-stopped
+    depends_on:
+      - api-enhanced
+    ports:
+      - "${REVIEW_API_PORT:-8383}:8383"
+    environment:
+      WYY_API_BASE_URL: http://api-enhanced:3000
+      API_USERNAME: "${REVIEW_API_USERNAME:-}"
+      API_PASSWORD: "${REVIEW_API_PASSWORD:-}"
+
+  api-enhanced:
+    image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:4.41.1
+    restart: unless-stopped

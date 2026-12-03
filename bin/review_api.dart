@@ -17,7 +17,9 @@ Future<void> main() async {
   app.options('/<ignored|.*>', (Request request) {
     return Response.ok('');
   });
-  app.get('/', GetCommentList(config).init);
+  final comments = GetCommentList(config);
+  app.get('/', comments.init);
+  app.get('/comments', comments.primuse);
 
   app.all('/<ignored|.*>', (Request request) {
     return Response.notFound('Page not found');

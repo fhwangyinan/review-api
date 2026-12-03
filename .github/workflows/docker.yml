@@ -1,50 +1,39 @@
-name: Build & Publish Docker
+name: Publish container image
 
 on:
   push:
-    branches: [ main ]
-    tags:
-      - 'v*.*.*'
+    tags: ['v*.*.*']
 
-env:
-  IMAGE_NAME: amcfy/review_api
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   docker:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # ✅ QEMU 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      # ✅ buildx
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      # ✅ Docker Hub
-      - name: Login Docker Hub
-        uses: docker/login-action@v3
+      - uses: actions/checkout@v7
         with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          persist-credentials: false
 
-      # ✅ Gen tag
-      - name: Extract metadata
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/metadata-action@v6
         id: meta
-        uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+          images: ghcr.io/${{ github.repository }}
+          tags: type=semver,pattern={{version}}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
-      # ✅ Build and Push
-      - name: Build and Push
-        uses: docker/build-push-action@v5
+      - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -54,7 +43,15 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # ✅ Audo GitHub Release
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+      - name: Verify published architectures
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          image=$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)
+          docker buildx imagetools inspect "$image" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
+          docker run -d --name review-api-smoke -p 127.0.0.1::8383 "$image"
+          trap 'docker rm -f review-api-smoke >/dev/null' EXIT
+          address=$(docker port review-api-smoke 8383/tcp)
+          status=$(curl -sS --retry 8 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' "http://$address/comments")
+          test "$status" = 400

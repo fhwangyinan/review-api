@@ -12,7 +12,7 @@ Map<String, Object>? headers = {'Content-Type': 'application/json', 'Access-Cont
 /// Example:
 /// http://127.0.0.1:8383/?song_name=晴天&singer_name=周杰伦&album_name=晴天
 class GetCommentList {
-  AppConfig config;
+  final AppConfig config;
   GetCommentList(this.config);
 
   Future<Response> init(Request request) async {
@@ -23,20 +23,8 @@ class GetCommentList {
     if (params['song_name'] == null || params['song_name'] == '' || params['singer_name'] == null || params['singer_name'] == '') {
       return Response(400, body: 'params error');
     }
-    if (config.username.isNotEmpty || config.password.isNotEmpty) {
-      if (!params.containsKey('token')) {
-        return Response(403, body: 'missing token');
-      }
-
-      //  token
-      var bytes = utf8.encode('${config.username}${config.password}${config.wyyApiBaseUrl}');
-      Digest digest = sha256.convert(bytes);
-      String serverToken = digest.toString();
-
-      if (params['token'] != serverToken) {
-        return Response(403, body: 'invalid token');
-      }
-    }
+    final authError = authorizationError(request);
+    if (authError != null) return Response(403, body: authError);
     String songName = formatName(params['song_name']);
     String singerName = formatName(params['singer_name'] ?? '');
     String albumName = formatName(params['album_name'] ?? '');
@@ -50,6 +38,115 @@ class GetCommentList {
 
     return Response(200, headers: headers, body: '{"code": 200, "msg": "success", "body": []}');
   }
+
+  Future<Response> primuse(Request request) async {
+    final params = request.requestedUri.queryParameters;
+    final authError = authorizationError(request, allowsBearer: true);
+    if (authError != null) return jsonResponse(403, {'error': authError});
+
+    final title = formatName(params['title'] ?? '');
+    final artist = formatName(params['artist'] ?? '');
+    final album = formatName(params['album'] ?? '');
+    if (title.isEmpty) return jsonResponse(400, {'error': 'title is required'});
+
+    final sort = params['sort'] ?? 'hot';
+    final page = int.tryParse(params['page'] ?? '1') ?? 0;
+    final limit = (int.tryParse(params['limit'] ?? '') ?? 20).clamp(1, 100);
+    final cursor = params['cursor'];
+    if ((sort != 'hot' && sort != 'latest') || page < 1) {
+      return jsonResponse(400, {'error': 'Invalid sort or page'});
+    }
+    if (sort == 'latest' && page > 1 && (cursor == null || cursor.isEmpty)) {
+      return jsonResponse(400, {'error': 'cursor is required after page 1'});
+    }
+
+    try {
+      final song = await getSongInfo(title, artist, album, requireMatch: true);
+      if (song.songId <= 0) {
+        return jsonResponse(200, {
+          'comments': [],
+          'total': 0,
+          'hasMore': false,
+        });
+      }
+
+      final base = config.wyyApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+      final url = Uri.parse('$base/comment/new').replace(
+        queryParameters: {
+          'type': '0',
+          'id': song.songId.toString(),
+          'sortType': sort == 'hot' ? '2' : '3',
+          'pageNo': page.toString(),
+          'pageSize': limit.toString(),
+          if (sort == 'latest' && page > 1) 'cursor': cursor!,
+        },
+      );
+      final response = await HttpsUtils().get(host: url.toString());
+      final body = response.body;
+      final data = body is Map ? body['data'] : null;
+      final comments = data is Map ? data['comments'] : null;
+      if (response.code != 200 ||
+          body is! Map ||
+          body['code'] != 200 ||
+          data is! Map ||
+          comments is! List) {
+        throw const FormatException('Unexpected /comment/new response');
+      }
+
+      // In time order, api-enhanced accepts the last comment's timestamp as
+      // the next cursor. Primuse expects that cursor as a JSON string.
+      final lastComment = comments.lastOrNull;
+      final cursorValue =
+          data['cursor'] ?? (lastComment is Map ? lastComment['time'] : null);
+      final nextCursor = switch (cursorValue) {
+        String value => value.trim(),
+        int value => value.toString(),
+        _ => null,
+      };
+      final canContinueLatest =
+          nextCursor != null &&
+          nextCursor.isNotEmpty &&
+          nextCursor != '0' &&
+          nextCursor != cursor;
+      final hasMore =
+          comments.isNotEmpty &&
+          data['hasMore'] == true &&
+          (sort == 'hot' || canContinueLatest);
+
+      return jsonResponse(200, {
+        'comments': comments,
+        if (sort == 'hot' && page == 1 && data['hotComments'] is List)
+          'hotComments': data['hotComments'],
+        if (data['totalCount'] != null) 'total': data['totalCount'],
+        'hasMore': hasMore,
+        if (sort == 'latest' && hasMore) 'nextCursor': nextCursor,
+      });
+    } on Exception catch (error) {
+      print('Primuse comment request failed: ${error.runtimeType}');
+      return jsonResponse(502, {'error': 'api-enhanced request failed'});
+    }
+  }
+
+  String? authorizationError(Request request, {bool allowsBearer = false}) {
+    if (config.username.isEmpty && config.password.isEmpty) return null;
+    var token = request.requestedUri.queryParameters['token'];
+    final authorization = request.headers['authorization'];
+    if (allowsBearer &&
+        token == null &&
+        authorization != null &&
+        authorization.toLowerCase().startsWith('bearer ')) {
+      token = authorization.substring(7).trim();
+    }
+    if (token == null) return 'missing token';
+
+    final bytes = utf8.encode(
+      '${config.username}${config.password}${config.wyyApiBaseUrl}',
+    );
+    return token == sha256.convert(bytes).toString() ? null : 'invalid token';
+  }
+
+  Response jsonResponse(int status, Map<String, Object?> body) =>
+      Response(status, headers: headers, body: jsonEncode(body));
 
   // Fetch song comments
   Future<List<SongsComment>> getSongComments({required SongsWYY songInfo}) async {
@@ -99,35 +196,36 @@ class GetCommentList {
   }
 
   // Fetch song info from search API
-  Future<SongsWYY> getSongInfo(String song, String artist, String album) async {
-    String key = '$song/$artist';
+  Future<SongsWYY> getSongInfo(String song, String artist, String album, {bool requireMatch = false}) async {
+    String key = artist.isEmpty ? song : '$song/$artist';
     List<SongsWYY> songNewList = [];
 
-    final XResponse repo = await HttpsUtils().get(host: '${config.wyyApiBaseUrl}/search?keywords=${Uri.encodeComponent(key)}', header: {'Content-Type': 'application/json'});
+    final base = config.wyyApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final XResponse repo = await HttpsUtils().get(host: '$base/search?keywords=${Uri.encodeComponent(key)}', header: {'Content-Type': 'application/json'});
+    final body = repo.body;
 
-    if (repo.body != null && (repo.body as Map).isNotEmpty && repo.body['code'] == 200) {
-      if (repo.body['result'] != null && repo.body['result']['songCount'] > 0) {
-        for (var i = 0; i < repo.body['result']['songs'].length; i++) {
-          var song = repo.body['result']['songs'][i];
+    if (requireMatch && (repo.code != 200 || body is! Map || body['code'] != 200)) {
+      throw const FormatException('Unexpected /search response');
+    }
+    if (body is Map && body['code'] == 200) {
+      final result = body['result'];
+      final songs = result is Map ? result['songs'] : null;
+      if (songs is List) {
+        for (final song in songs.whereType<Map>()) {
           var songIdSong = song['id'];
 
-          if (songIdSong != null && songIdSong > 0) {
+          if (songIdSong is int && songIdSong > 0) {
             String songNameSongTemp = formatName(song['name'] ?? '');
-            String albumNameSongTemp = formatName(song['album']['name'] ?? '');
-
-            // Build artist name list
-            List artistTemp = [];
-            List artistIdTemp = [];
-            for (var sg in song['artists']) {
-              artistTemp.add(sg['name']);
-              artistIdTemp.add(sg['id']);
-            }
-
-            String singerNameSong = formatName(artistTemp.join('/'));
+            final songAlbum = song['album'];
+            final albumNameSongTemp = formatName(songAlbum is Map ? songAlbum['name'] ?? '' : '');
+            final songArtists = song['artists'];
+            final singerNameSong = songArtists is List
+                ? formatName(songArtists.whereType<Map>().map((artist) => artist['name']).whereType<String>().join('/'))
+                : '';
 
             SongsWYY track = SongsWYY()
               ..name = songNameSongTemp
-              ..songId = song['id'] ?? 0
+              ..songId = songIdSong
               ..album = albumNameSongTemp
               ..artist = singerNameSong;
 
@@ -163,6 +261,11 @@ class GetCommentList {
               songAndSinger.add(trackNew);
             }
 
+            if (requireMatch && songNameSong == song && artist.isEmpty && album.isNotEmpty && albumNameSong == album) {
+              songFullMatch = trackNew;
+              break;
+            }
+
             // Match: song only
             if (songNameSong == song && songAndSinger.isEmpty) {
               songOnly.add(trackNew);
@@ -176,16 +279,12 @@ class GetCommentList {
           } else if (songAndSinger.isNotEmpty) {
             print('Using song + artist match');
             songFinlly = songAndSinger.first;
-          } else if (songOnly.isNotEmpty) {
+          } else if (songOnly.isNotEmpty && (!requireMatch || artist.isEmpty)) {
             print('Using song-only match');
             songFinlly = songOnly.first;
-          } else {
-            if (songNewList.isNotEmpty) {
-              print('Fallback to first search result');
-              songFinlly = songNewList.first;
-            } else {
-              print('No matching song found');
-            }
+          } else if (!requireMatch) {
+            print('Fallback to first search result');
+            songFinlly = songNewList.first;
           }
 
           if (songFinlly.songId > 0) {
