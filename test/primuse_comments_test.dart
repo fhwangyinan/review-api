@@ -388,6 +388,79 @@ void main() {
   );
 
   test(
+    'prefers the more popular catalog entry for the same recording',
+    () async {
+      const original = 30284665;
+      const duplicate = 1342488068;
+      searchTracks = [
+        track(
+          duplicate,
+          'Greek Tragedy',
+          'The Wombats',
+          album: 'Glitterbug',
+          durationMs: 209557,
+        ),
+        track(
+          original,
+          'Greek Tragedy',
+          'The Wombats',
+          album: 'Glitterbug',
+          durationMs: 209557,
+        ),
+        track(
+          39224418,
+          'Greek Tragedy (Bastille Remix)',
+          'The Wombats',
+          album: 'Glitterbug',
+          durationMs: 234106,
+        ),
+      ];
+      Map<String, Object?> detail(
+        int id,
+        int albumId,
+        int popularity,
+        int losslessSize,
+      ) => {
+        'id': id,
+        'name': 'Greek Tragedy',
+        'ar': [
+          {'id': 102415, 'name': 'The Wombats'},
+        ],
+        'al': {'id': albumId, 'name': 'Glitterbug'},
+        'dt': 209557,
+        'pop': popularity,
+        'h': {'size': 8385350, 'vd': -79168},
+        'sq': {'size': losslessSize},
+      };
+      detailTracks = [
+        detail(duplicate, 75347675, 10, 26591338),
+        detail(original, 3098066, 90, 26591338),
+      ];
+      final query = {
+        'title': 'Greek Tragedy',
+        'artist': 'The Wombats',
+        'album': 'Glitterbug',
+        'duration': '209',
+      };
+      final result = await service.primuse(request(query));
+      expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+      expect(upstreamRequests.last.queryParameters['id'], '$original');
+
+      // The same duration and tags alone do not establish the same recording.
+      detailTracks[0] = detail(duplicate, 75347675, 10, 26000000);
+      upstreamRequests.clear();
+      final ambiguous = await service.primuse(
+        request({...query, 'duration': '210'}),
+      );
+      expect(jsonDecode(await ambiguous.readAsString()), noMatch);
+      expect(
+        upstreamRequests.map((uri) => uri.path),
+        isNot(contains('/comment/new')),
+      );
+    },
+  );
+
+  test(
     'looks up a configured song ID when upstream search misses an alias',
     () async {
       service = GetCommentList(

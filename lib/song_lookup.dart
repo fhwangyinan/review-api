@@ -213,14 +213,31 @@ class SongLookup {
   }
 }
 
+typedef _Recording = ({
+  String title,
+  String artistIds,
+  num durationMs,
+  Record audio,
+});
+
 class _Track {
-  _Track(this.id, this.titles, this.artists, this.albums, this.duration);
+  _Track(
+    this.id,
+    this.titles,
+    this.artists,
+    this.albums,
+    this.duration,
+    this.recording,
+    this.popularity,
+  );
 
   final int id;
   final Set<String> titles;
   final Set<String> artists;
   final Set<String> albums;
   final double? duration;
+  final _Recording? recording;
+  final num? popularity;
 
   factory _Track.fromApi(
     int id,
@@ -236,7 +253,12 @@ class _Track {
         .map((artist) => artist['name'])
         .whereType<String>()
         .toList();
-    final duration = song['dt'] ?? song['duration'];
+    final rawDuration = song['dt'] ?? song['duration'];
+    final duration =
+        rawDuration is num && rawDuration.isFinite && rawDuration > 0
+        ? rawDuration
+        : null;
+    final popularity = song['pop'] ?? song['popularity'];
     return _Track(
       id,
       {name, ..._names(song), ...?aliases?.titles},
@@ -246,10 +268,56 @@ class _Track {
         ...?aliases?.artists,
       },
       {..._names(song['al'] ?? song['album']), ...?aliases?.albums},
-      duration is num && duration > 0 && duration.isFinite
-          ? duration / 1000
-          : null,
+      duration == null ? null : duration / 1000,
+      _recording(song, name, artists, duration),
+      popularity is num && popularity.isFinite ? popularity : null,
     );
+  }
+
+  static _Recording? _recording(
+    Map song,
+    String title,
+    List<Map> artists,
+    num? duration,
+  ) {
+    if (duration == null || artists.isEmpty) return null;
+    final ids = artists.map((artist) => artist['id']).whereType<int>().toList();
+    if (ids.length != artists.length || ids.any((id) => id <= 0)) return null;
+    ids.sort();
+
+    final audio = _audioSignature(song);
+    if (audio == null) return null;
+    return (
+      title: title,
+      artistIds: ids.join(','),
+      durationMs: duration,
+      audio: audio,
+    );
+  }
+
+  static Record? _audioSignature(Map song) {
+    final legacy = song['hMusic'];
+    final fileId = legacy is Map ? legacy['id'] : null;
+    if (fileId is int && fileId > 0) return (fileId: fileId);
+
+    // Current song detail omits the file ID. Require matching lossless size
+    // and encoded audio measurements in addition to the exact metadata.
+    final high = song['h'];
+    final lossless = song['sq'];
+    if (high is! Map || lossless is! Map) return null;
+    final bytes = high['size'];
+    final volume = high['vd'];
+    final losslessBytes = lossless['size'];
+    if (bytes is! int ||
+        bytes <= 0 ||
+        losslessBytes is! int ||
+        losslessBytes <= 0 ||
+        volume is! num ||
+        !volume.isFinite ||
+        volume == 0) {
+      return null;
+    }
+    return (bytes: bytes, volume: volume, losslessBytes: losslessBytes);
   }
 
   static Iterable<String> _names(dynamic value) sync* {
@@ -277,6 +345,8 @@ class _Track {
     {...detail.artists, ...artists},
     {...detail.albums, ...albums},
     detail.duration ?? duration,
+    detail.recording ?? recording,
+    detail.popularity ?? popularity,
   );
 }
 
@@ -457,7 +527,7 @@ class _Matcher {
       _titleScore(track) + _artistScore(track) * 3;
 
   ({int id, bool confident})? best(Iterable<_Track> tracks) {
-    ({int id, bool confident})? result;
+    final bestTracks = <({_Track track, bool confident})>[];
     var bestScore = 0;
     for (final track in tracks) {
       final title = _titleScore(track);
@@ -481,21 +551,35 @@ class _Matcher {
           ? 3
           : 0;
       final score = title + artist * 3 + album * 2 + durationScore;
-      if (score == bestScore) {
-        result = null;
-      } else if (score > bestScore) {
+      if (score < bestScore) continue;
+      if (score > bestScore) {
         bestScore = score;
-        result = (
-          id: track.id,
-          confident:
-              title >= 9 &&
-              artist == 3 &&
-              (query.album.isEmpty || album >= 2) &&
-              (inputDuration == null ||
-                  (difference != null && difference <= 5)),
-        );
+        bestTracks.clear();
+      }
+      bestTracks.add((
+        track: track,
+        confident:
+            title >= 9 &&
+            artist == 3 &&
+            (query.album.isEmpty || album >= 2) &&
+            (inputDuration == null || (difference != null && difference <= 5)),
+      ));
+    }
+    if (bestTracks.isEmpty) return null;
+    var winner = bestTracks.first;
+    final recording = winner.track.recording;
+    for (final candidate in bestTracks.skip(1)) {
+      if (recording == null || candidate.track.recording != recording) {
+        return null;
+      }
+      final popularity = candidate.track.popularity ?? 0;
+      final winnerPopularity = winner.track.popularity ?? 0;
+      if (popularity > winnerPopularity ||
+          (popularity == winnerPopularity &&
+              candidate.track.id < winner.track.id)) {
+        winner = candidate;
       }
     }
-    return result;
+    return (id: winner.track.id, confident: winner.confident);
   }
 }
