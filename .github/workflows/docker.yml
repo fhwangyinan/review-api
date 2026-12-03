@@ -3,6 +3,7 @@ name: Publish container image
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,11 +27,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Read image version
+        id: version
+        run: |
+          version=$(sed -n 's/^version: //p' pubspec.yaml)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: type=semver,pattern={{version}}
+          tags: type=raw,value=${{ steps.version.outputs.value }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       - uses: docker/build-push-action@v7
