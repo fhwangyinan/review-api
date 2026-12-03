@@ -1,8 +1,8 @@
-# Review api
+# Review API
 
-自建来自WYY的精彩点评服务
+可在 NAS 上自建的歌曲评论服务，支持 Primuse 查询热评和最新评论并继续翻页。
 
-![Docker Pulls](https://img.shields.io/docker/image-size/amcfy/review_api/latest)
+基于 [amcfy-music/review_api](https://github.com/amcfy-music/review_api)，沿用原项目的 MIT 许可证。
 
 ## 数据来源
 

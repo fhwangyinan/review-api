@@ -1,7 +1,7 @@
 name: review_api
 description: A comment api for the amcfy music app
 version: 1.1.0
-repository: https://github.com/amcfy-music/review_api
+repository: https://github.com/fhwangyinan/review-api
 
 environment:
   sdk: ^3.9.2

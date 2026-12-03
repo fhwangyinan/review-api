@@ -1,6 +1,6 @@
 services:
   review-api:
-    image: ghcr.io/fhwangyinan/review_api:1.1.0
+    image: ghcr.io/fhwangyinan/review-api:1.1.0
     restart: unless-stopped
     depends_on:
       - api-enhanced
