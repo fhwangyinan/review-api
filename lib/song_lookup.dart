@@ -257,12 +257,9 @@ class SongLookup {
   }
 }
 
-typedef _Recording = ({
-  String title,
-  String artistIds,
-  num durationMs,
-  Record audio,
-});
+typedef _TrackIdentity = ({String title, String artistIds});
+typedef _Recording = ({_TrackIdentity identity, num durationMs, Record audio});
+typedef _ReleaseSlot = ({int disc, int track});
 
 class _Track {
   _Track(
@@ -273,6 +270,9 @@ class _Track {
     this.duration,
     this.recording,
     this.popularity,
+    this.identity,
+    this.rightsHolder,
+    this.releaseSlot,
   );
 
   final int id;
@@ -282,6 +282,9 @@ class _Track {
   final double? duration;
   final _Recording? recording;
   final num? popularity;
+  final _TrackIdentity? identity;
+  final int? rightsHolder;
+  final _ReleaseSlot? releaseSlot;
 
   factory _Track.fromApi(
     int id,
@@ -303,6 +306,9 @@ class _Track {
         ? rawDuration
         : null;
     final popularity = song['pop'] ?? song['popularity'];
+    final identity = _identity(name, artists);
+    final audio = _audioSignature(song);
+    final rightsHolder = song['cp'] ?? song['copyrightId'];
     return _Track(
       id,
       {name, ..._names(song), ...?aliases?.titles},
@@ -313,30 +319,35 @@ class _Track {
       },
       {..._names(song['al'] ?? song['album']), ...?aliases?.albums},
       duration == null ? null : duration / 1000,
-      _recording(song, name, artists, duration),
+      duration != null && identity != null && audio != null
+          ? (identity: identity, durationMs: duration, audio: audio)
+          : null,
       popularity is num && popularity.isFinite ? popularity : null,
+      identity,
+      rightsHolder is int && rightsHolder > 0 ? rightsHolder : null,
+      _releaseSlot(song),
     );
   }
 
-  static _Recording? _recording(
-    Map song,
-    String title,
-    List<Map> artists,
-    num? duration,
-  ) {
-    if (duration == null || artists.isEmpty) return null;
+  static _TrackIdentity? _identity(String title, List<Map> artists) {
+    if (artists.isEmpty) return null;
     final ids = artists.map((artist) => artist['id']).whereType<int>().toList();
     if (ids.length != artists.length || ids.any((id) => id <= 0)) return null;
     ids.sort();
-
-    final audio = _audioSignature(song);
-    if (audio == null) return null;
     return (
       title: unicode.nfkc(title).trim().toLowerCase(),
       artistIds: ids.join(','),
-      durationMs: duration,
-      audio: audio,
     );
+  }
+
+  static _ReleaseSlot? _releaseSlot(Map song) {
+    final rawDisc = song['cd'] ?? song['disc'];
+    final disc = rawDisc is int
+        ? rawDisc
+        : int.tryParse(rawDisc?.toString().trim() ?? '');
+    final track = song['no'];
+    if (disc == null || disc <= 0 || track is! int || track <= 0) return null;
+    return (disc: disc, track: track);
   }
 
   static Record? _audioSignature(Map song) {
@@ -401,6 +412,9 @@ class _Track {
     detail.duration ?? duration,
     detail.recording ?? recording,
     detail.popularity ?? popularity,
+    detail.identity ?? identity,
+    detail.rightsHolder ?? rightsHolder,
+    detail.releaseSlot ?? releaseSlot,
   );
 }
 
@@ -681,6 +695,47 @@ class _Matcher {
         (difference != null && difference <= 5 ? 3 : 0);
   }
 
+  static bool _hasCloseCatalogTracks(
+    _Track preferred,
+    Iterable<_Track> others,
+  ) {
+    final identity = preferred.identity;
+    final copyright = preferred.rightsHolder;
+    final slot = preferred.releaseSlot;
+    final duration = preferred.duration;
+    final preferredAlbum = _Name(preferred.albums.firstOrNull ?? '');
+    if (identity == null ||
+        copyright == null ||
+        slot == null ||
+        duration == null ||
+        preferredAlbum.keys.isEmpty) {
+      return false;
+    }
+
+    // A similarly named release with the same disc/track position anchors the
+    // comparison. Official compilations can differ in album and track position.
+    var sharesReleaseSlot = false;
+    var shortest = duration;
+    var longest = duration;
+    for (final track in others) {
+      final otherDuration = track.duration;
+      final album = track.albums.firstOrNull;
+      if (track.identity != identity ||
+          track.rightsHolder != copyright ||
+          otherDuration == null ||
+          album == null) {
+        return false;
+      }
+      shortest = math.min(shortest, otherDuration);
+      longest = math.max(longest, otherDuration);
+      if (preferredAlbum.matches(_Name(album)) >= 2) {
+        if (track.releaseSlot != slot) return false;
+        sharesReleaseSlot = true;
+      }
+    }
+    return sharesReleaseSlot && longest - shortest <= 1.5;
+  }
+
   ({int id, bool confident})? best(
     Iterable<_Track> tracks, {
     bool allowCatalogPreference = false,
@@ -749,14 +804,20 @@ class _Matcher {
       );
       final preferred = bestTracks.first.track;
       final popularity = preferred.popularity!;
-      if (popularity < 70 ||
-          popularity - bestTracks[1].track.popularity! < 35) {
+      final runnerUp = bestTracks[1].track.popularity!;
+      final others = bestTracks.skip(1).map((candidate) => candidate.track);
+      if (popularity - runnerUp >= 15 &&
+          popularity >= runnerUp * 2 &&
+          _hasCloseCatalogTracks(preferred, others)) {
+        return (id: preferred.id, confident: bestTracks.first.confident);
+      }
+      if (popularity < 70 || popularity - runnerUp < 35) {
         return null;
       }
       final preferredAlbum = _Name(preferred.albums.firstOrNull ?? '');
       if (preferredAlbum.keys.isEmpty ||
-          bestTracks.skip(1).any((candidate) {
-            final album = candidate.track.albums.firstOrNull;
+          others.any((track) {
+            final album = track.albums.firstOrNull;
             return album == null || preferredAlbum.matches(_Name(album)) >= 2;
           })) {
         return null;

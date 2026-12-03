@@ -718,6 +718,95 @@ void main() {
   );
 
   test(
+    'prefers the established album entry across near-identical catalog masters',
+    () async {
+      const title = 'Over My Head (Cable Car)';
+      const artist = 'The Fray';
+      const album = 'How To Save A Life';
+      final original = track(
+        19558633,
+        title,
+        artist,
+        album: album,
+        durationMs: 236000,
+      );
+      final reissue = track(
+        1298861810,
+        title,
+        artist,
+        album: album,
+        durationMs: 236332,
+      );
+      final collection = track(
+        438803489,
+        title,
+        artist,
+        album: 'Through the Years: The Best of The Fray',
+        durationMs: 236000,
+      );
+      searchTracks = [reissue, collection, original];
+      Map<String, Object?> editions(
+        Map<String, Object?> song,
+        int albumId,
+        String disc,
+        int number,
+        int popularity,
+        int fileSize,
+      ) => {
+        ...song,
+        'ar': [
+          {'id': 101985, 'name': artist},
+        ],
+        'al': {'id': albumId, 'name': (song['album']! as Map)['name']},
+        'cd': disc,
+        'no': number,
+        'cp': 7001,
+        'pop': popularity,
+        'h': {'size': fileSize, 'vd': -31600},
+        'sq': {'size': fileSize * 3},
+      };
+      detailTracks = [
+        editions(reissue, 1800999, '01', 2, 10, 9456370),
+        editions(collection, 34861858, '1', 1, 10, 9458608),
+        editions(original, 1800985, '1', 2, 30, 9458608),
+      ];
+      for (final release in [null, album]) {
+        upstreamRequests.clear();
+        final result = await service.primuse(
+          request({
+            'title': title,
+            'artist': artist,
+            'album': ?release,
+            'duration': '236',
+          }),
+        );
+        expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+        expect(upstreamRequests.last.queryParameters['id'], '19558633');
+      }
+
+      for (final differentEdition in [
+        {'no': 3},
+        {'cp': 1234},
+        {'dt': 242000},
+      ]) {
+        detailTracks[0] = {
+          ...detailTracks[0],
+          'dt': 236332,
+          'no': 2,
+          'cp': 7001,
+          ...differentEdition,
+        };
+        service.close();
+        service = GetCommentList(config);
+        final result = await service.primuse(
+          request({'title': title, 'artist': artist, 'album': album}),
+        );
+        expect(jsonDecode(await result.readAsString()), noMatch);
+      }
+    },
+  );
+
+  test(
     'shares concurrent lookups and comment pages over a reusable connection',
     () async {
       searchTracks = [
