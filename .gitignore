@@ -5,3 +5,4 @@ pubspec.lock
 build/
 config.conf
 .env
+song-aliases.json

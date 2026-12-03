@@ -5,6 +5,7 @@ import 'package:review_api/app_config.dart';
 import 'package:review_api/https_utils.dart';
 import 'package:review_api/model/songs_comment.dart';
 import 'package:review_api/model/songs_wyy.dart';
+import 'package:review_api/song_lookup.dart';
 import 'package:shelf_plus/shelf_plus.dart';
 
 Map<String, Object>? headers = {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET', 'x-powered-by': 'Amcfy music comment api server'};
@@ -13,7 +14,9 @@ Map<String, Object>? headers = {'Content-Type': 'application/json', 'Access-Cont
 /// http://127.0.0.1:8383/?song_name=晴天&singer_name=周杰伦&album_name=晴天
 class GetCommentList {
   final AppConfig config;
-  GetCommentList(this.config);
+  final SongLookup _songLookup;
+  GetCommentList(this.config, {SongAliases aliases = const SongAliases.empty()})
+    : _songLookup = SongLookup(config.wyyApiBaseUrl, aliases: aliases);
 
   Future<Response> init(Request request) async {
     Map<String, dynamic> params = request.requestedUri.queryParameters;
@@ -44,9 +47,10 @@ class GetCommentList {
     final authError = authorizationError(request, allowsBearer: true);
     if (authError != null) return jsonResponse(403, {'error': authError});
 
-    final title = formatName(params['title'] ?? '');
-    final artist = formatName(params['artist'] ?? '');
-    final album = formatName(params['album'] ?? '');
+    final title = params['title']?.trim() ?? '';
+    final artist = params['artist']?.trim() ?? '';
+    final album = params['album']?.trim() ?? '';
+    final duration = double.tryParse(params['duration'] ?? '');
     if (title.isEmpty) return jsonResponse(400, {'error': 'title is required'});
 
     final sort = params['sort'] ?? 'hot';
@@ -61,8 +65,15 @@ class GetCommentList {
     }
 
     try {
-      final song = await getSongInfo(title, artist, album, requireMatch: true);
-      if (song.songId <= 0) {
+      final songId = await _songLookup.find((
+        title: title,
+        artist: artist,
+        album: album,
+        duration: duration != null && duration.isFinite && duration > 0
+            ? duration
+            : null,
+      ));
+      if (songId == null) {
         return jsonResponse(200, {
           'comments': [],
           'total': 0,
@@ -74,7 +85,7 @@ class GetCommentList {
       final url = Uri.parse('$base/comment/new').replace(
         queryParameters: {
           'type': '0',
-          'id': song.songId.toString(),
+          'id': songId.toString(),
           'sortType': sort == 'hot' ? '2' : '3',
           'pageNo': page.toString(),
           'pageSize': limit.toString(),
@@ -196,7 +207,7 @@ class GetCommentList {
   }
 
   // Fetch song info from search API
-  Future<SongsWYY> getSongInfo(String song, String artist, String album, {bool requireMatch = false}) async {
+  Future<SongsWYY> getSongInfo(String song, String artist, String album) async {
     String key = artist.isEmpty ? song : '$song/$artist';
     List<SongsWYY> songNewList = [];
 
@@ -204,9 +215,6 @@ class GetCommentList {
     final XResponse repo = await HttpsUtils().get(host: '$base/search?keywords=${Uri.encodeComponent(key)}', header: {'Content-Type': 'application/json'});
     final body = repo.body;
 
-    if (requireMatch && (repo.code != 200 || body is! Map || body['code'] != 200)) {
-      throw const FormatException('Unexpected /search response');
-    }
     if (body is Map && body['code'] == 200) {
       final result = body['result'];
       final songs = result is Map ? result['songs'] : null;
@@ -261,11 +269,6 @@ class GetCommentList {
               songAndSinger.add(trackNew);
             }
 
-            if (requireMatch && songNameSong == song && artist.isEmpty && album.isNotEmpty && albumNameSong == album) {
-              songFullMatch = trackNew;
-              break;
-            }
-
             // Match: song only
             if (songNameSong == song && songAndSinger.isEmpty) {
               songOnly.add(trackNew);
@@ -279,10 +282,10 @@ class GetCommentList {
           } else if (songAndSinger.isNotEmpty) {
             print('Using song + artist match');
             songFinlly = songAndSinger.first;
-          } else if (songOnly.isNotEmpty && (!requireMatch || artist.isEmpty)) {
+          } else if (songOnly.isNotEmpty) {
             print('Using song-only match');
             songFinlly = songOnly.first;
-          } else if (!requireMatch) {
+          } else {
             print('Fallback to first search result');
             songFinlly = songNewList.first;
           }

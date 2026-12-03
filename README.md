@@ -21,10 +21,38 @@ curl -G 'http://NAS_IP:8383/comments' \
   --data-urlencode 'sort=hot'
 ```
 
-- `title` 必填。可加 `artist` 和 `album` 提高匹配准确度。
+- `title` 必填。可加 `artist`、`album` 和 `duration`（歌曲时长，单位为秒，可填小数）区分同名录音。
+- 歌名和艺人名支持繁简字、日文假名、韩文及上游收录的译名和别名。查询现场版、混音版等录音时，请保留歌名里的版本标记。匹配不明确时会返回空评论列表。
 - `sort` 可填 `hot`（热度）或 `latest`（时间），默认 `hot`。
 - `page` 从 `1` 开始，`limit` 默认 `20`，范围为 `1` 到 `100`。
 - 返回的 `hasMore` 为 `true` 时可请求下一页。按时间排序时，将上页返回的 `nextCursor` 作为 `cursor` 传入。
+
+## 可选歌曲别名
+
+如果上游未收录常用译名，可以在 `compose.yaml` 同目录创建 `song-aliases.json`，以确定的上游歌曲 ID 为键填写别名。`titles`、`artists` 和 `albums` 按需填写。
+
+```json
+{
+  "123456": {
+    "titles": ["歌曲译名", "罗马字歌名"],
+    "artists": ["艺人别名"],
+    "albums": ["专辑译名"]
+  }
+}
+```
+
+在同目录添加 `compose.override.yaml`，或者在 NAS 管理器中把下面的配置合并到 `review-api` 服务。
+
+```yaml
+services:
+  review-api:
+    environment:
+      SONG_ALIASES_FILE: /app/song-aliases.json
+    volumes:
+      - ./song-aliases.json:/app/song-aliases.json:ro
+```
+
+首次挂载时运行 `docker compose up -d`。修改别名文件后运行 `docker compose restart review-api` 重新读取。
 
 ## 可选鉴权
 

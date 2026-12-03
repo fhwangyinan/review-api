@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:review_api/app_config.dart';
 import 'package:review_api/review_api.dart';
+import 'package:review_api/song_lookup.dart';
 import 'package:shelf_gzip/shelf_gzip.dart';
 import 'package:shelf_plus/shelf_plus.dart';
 import 'package:shelf/shelf_io.dart' show serve;
@@ -17,7 +18,11 @@ Future<void> main() async {
   app.options('/<ignored|.*>', (Request request) {
     return Response.ok('');
   });
-  final comments = GetCommentList(config);
+  final aliasFile = Platform.environment['SONG_ALIASES_FILE']?.trim() ?? '';
+  final aliases = aliasFile.isEmpty
+      ? const SongAliases.empty()
+      : SongAliases.parse(await File(aliasFile).readAsString());
+  final comments = GetCommentList(config, aliases: aliases);
   app.get('/', comments.init);
   app.get('/comments', comments.primuse);
 
