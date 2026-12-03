@@ -75,7 +75,7 @@ docker compose up -d
 
 两服务的 `latest` 都会检查更新；`pull_policy: always` 在启动命令执行时生效，**不会定时替换运行中的容器**。若使用已有上游，只更新自己部署的评论容器。
 
-需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.0`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
+需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.1`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
 
 停止服务用同一 Compose 文件执行 `down`。服务不依赖数据库或持久化卷，更新不会迁移用户数据；内存匹配缓存会重新建立。分页签名配置变化后，客户端应重新请求第一页。
 
@@ -85,16 +85,16 @@ docker compose up -d
 
 本仓库 Dockerfile 在构建阶段使用 Node.js 和 esbuild，将应用及运行依赖打包成单文件；运行阶段使用 Alpine，仅复制官方 Node 可执行文件，安装必要 C++/atomic 库和 CA 证书。运行镜像不包含 npm、Yarn、TypeScript 编译器、开发依赖、源码映射或测试文件。繁简转换数据、日文转写和 HTTPS 能力继续保留。
 
-首次镜像瘦身的压缩层总大小对比如下；测量来自 [源码构建验证](https://github.com/fhwangyinan/review-api/actions/runs/47142570085)，尚未作为新版本发布：
+v1.4.1 使用精简后的运行镜像。以下为相同口径的压缩层大小对比，测量来自发布前的 [双架构构建验证](https://github.com/fhwangyinan/review-api/actions/runs/47146718960)：
 
-| 架构  | v1.4.0 已发布镜像 | 优化后源码构建 |   减少 |
-| ----- | ----------------: | -------------: | -----: |
-| amd64 |          81.11 MB |       53.68 MB | 约 34% |
-| arm64 |          81.15 MB |       53.73 MB | 约 34% |
+| 架构  | v1.4.0 已发布镜像 | v1.4.1 构建（约） |   减少 |
+| ----- | ----------------: | ----------------: | -----: |
+| amd64 |          81.11 MB |          53.68 MB | 约 34% |
+| arm64 |          81.15 MB |          53.72 MB | 约 34% |
 
 这里使用十进制 MB。旧镜像约 79.9 MB 来自基础镜像层，TypeScript 会在构建时转为 JavaScript，编译器不需要留在运行镜像中；剩余体积主要来自 Node 运行时，而不是歌曲匹配代码。实际大小会随 Node/Alpine 基础镜像更新而变化。
 
-CI 的 **Validate TypeScript and Workers** 运行摘要会列出两种架构的压缩层总大小。构建改动进入主分支后，还需要正式发布才能改变 `latest`；现有版本标签不会自动获得新 Dockerfile。
+CI 的 **Validate TypeScript and Workers** 运行摘要会列出两种架构的压缩层总大小。`latest` 随正式版本发布更新；后续主分支的 Dockerfile 改动仍需重新发布才会进入镜像，现有版本标签不会自动改变。
 
 测试当前源码的镜像，使用从容器内可访问的 api-enhanced 地址：
 
