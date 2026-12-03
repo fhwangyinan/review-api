@@ -70,6 +70,8 @@ Workers 将整个 JSON 文本填入 `SONG_ALIASES_JSON`。Node.js 可选择 JSON
 
 默认将已知的 `[大笑]` 等网易云文字标签替换为 Unicode emoji；未知标签保留原文。映射用于现代接口的评论和引用回复，旧接口的评论正文也会处理。只是显示转换，不增加表情图片，也不保证不同系统显示完全一致。
 
+常见同义标签、多多 / 西西 / 云系列及网络用语均使用同一张映射表；不同标签可以对应相同 emoji，已支持的标签保持原有结果。
+
 关闭方式：运行时设置 `REVIEW_API_MAP_EMOJI=false`。完整映射表在 [src/emoji.ts](../src/emoji.ts)，模块调用方也可使用 `mapCommentEmoji` 和 `mapCommentListEmoji`。
 
 ## 匹配方式与能力范围

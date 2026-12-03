@@ -37,7 +37,9 @@ for (const entry of [
               : {
                   code: 200,
                   data: {
-                    comments: [{ commentId: 42, content: "[大笑]" }],
+                    comments: [
+                      { commentId: 42, content: "[大笑][打Call][多多亲吻]" },
+                    ],
                     totalCount: 1,
                     hasMore: false,
                   },
@@ -87,7 +89,7 @@ for (const entry of [
         );
         assert.equal(response.status, 200);
         const data = (await response.json()) as any;
-        assert.equal(data.comments[0].content, "😆");
+        assert.equal(data.comments[0].content, "😆📣😘");
         assert.equal(
           (await fetch(`http://127.0.0.1:${port}/missing`)).status,
           404,

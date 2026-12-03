@@ -37,7 +37,11 @@ test(
                   code: 200,
                   data: {
                     comments: [
-                      { commentId: 42, content: "[大笑]", time: 1700000000000 },
+                      {
+                        commentId: 42,
+                        content: "[微笑][狗头][YYDS]",
+                        time: 1700000000000,
+                      },
                     ],
                     totalCount: 95,
                     hasMore: true,
@@ -60,7 +64,7 @@ test(
       );
       assert.equal(initial.status, 200);
       const first = (await initial.json()) as any;
-      assert.equal(first.comments[0].content, "😆");
+      assert.equal(first.comments[0].content, "🙂🐶🏆");
       assert.equal(first.total, 95);
       assert.match(first.nextCursor, /^v1\./);
       assert.ok(calls.some((call) => call.uri === "/song/detail"));
@@ -79,7 +83,7 @@ test(
           }),
       );
       assert.equal(next.status, 200);
-      assert.equal(((await next.json()) as any).comments[0].content, "😆");
+      assert.equal(((await next.json()) as any).comments[0].content, "🙂🐶🏆");
       assert.equal(calls.length, 1);
       assert.equal(calls[0].uri, "/comment/new");
       assert.equal(calls[0].data.id, "34478601");
@@ -124,7 +128,7 @@ test(
                 : {
                     code: 200,
                     data: {
-                      comments: [{ content: "[大笑]" }],
+                      comments: [{ content: "[大笑][微笑][多多亲吻][YYDS]" }],
                       totalCount: 1,
                       hasMore: false,
                     },
@@ -146,7 +150,7 @@ test(
       assert.equal(response.status, 200);
       assert.equal(
         ((await response.json()) as any).comments[0].content,
-        "[大笑]",
+        "[大笑][微笑][多多亲吻][YYDS]",
       );
       assert.equal(response.headers.get("access-control-allow-origin"), "*");
       const preflight = await mf.dispatchFetch("https://review.test/comments", {

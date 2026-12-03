@@ -28,7 +28,11 @@ const upstream = createServer((request, response) => {
             code: 200,
             data: {
               comments: [
-                { commentId: 42, content: "[大笑]", time: 1700000000000 },
+                {
+                  commentId: 42,
+                  content: "[大笑][微笑][YYDS]",
+                  time: 1700000000000,
+                },
               ],
               totalCount: 25,
               hasMore: true,
@@ -86,7 +90,7 @@ try {
   const first = await fetch(`http://127.0.0.1:${port}/comments?${params}`);
   assert.equal(first.status, 200);
   const body = await first.json();
-  assert.equal(body.comments[0].content, "😆");
+  assert.equal(body.comments[0].content, "😆🙂🏆");
   assert.equal(body.total, 25);
   assert.match(body.nextCursor, /^v1\./);
   params.set("page", "2");

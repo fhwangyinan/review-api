@@ -39,7 +39,7 @@ npm pack
 `prepack` 会自动构建 `dist`。在另一个项目中安装生成的文件（将路径和版本替换为实际值）：
 
 ```bash
-npm install /absolute/path/music-review-api-1.4.1.tgz
+npm install /absolute/path/music-review-api-1.4.2.tgz
 ```
 
 包内含可执行命令 `music-review-api`、ESM 入口与类型声明。安装本地依赖后可以使用 `npx --no-install music-review-api` 启动 HTTP 服务。源码之外的运行配置需由自己的部署提供，不会写进 tarball。

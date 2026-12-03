@@ -75,7 +75,7 @@ docker compose up -d
 
 两服务的 `latest` 都会检查更新；`pull_policy: always` 在启动命令执行时生效，**不会定时替换运行中的容器**。若使用已有上游，只更新自己部署的评论容器。
 
-需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.1`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
+需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.2`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
 
 停止服务用同一 Compose 文件执行 `down`。服务不依赖数据库或持久化卷，更新不会迁移用户数据；内存匹配缓存会重新建立。分页签名配置变化后，客户端应重新请求第一页。
 
