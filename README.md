@@ -1,226 +1,121 @@
 # 歌曲评论接口
 
-跨语言歌曲评论匹配服务，支持 Cloudflare Workers 和 Node.js。默认直接请求网易云，不需要 NAS、Docker、数据库或单独部署 api-enhanced；也可以连接已有 api-enhanced 服务。
+根据歌名、艺人、专辑和时长查找网易云歌曲评论。支持 Cloudflare Workers、Docker 和 Node.js，默认直接连接网易云，也可以连接已有的 api-enhanced 服务。不需要数据库。
 
-使用 TypeScript 实现，支持歌曲与艺人别名、繁简字、假名/韩文罗马字、时长评分、版本与录音分组、评论来源选择、空评论/服务错误回退、分页游标、鉴权和表情映射。另修复了同名但专辑 ID 不同的发行因曲序不同被误判为冲突的问题。
+匹配核心使用 TypeScript，支持繁简字、大小写和全半角、上游译名/别名、日文假名与韩文转写、合作艺人、时长比较和录音版本区分。可信的同一录音优先选择评论更多的来源；支持热评、最新评论、分页、访问令牌和文字表情转 emoji。
 
-## Fork 后部署到 Cloudflare Workers
+## 使用导航
 
-### 1. Fork 仓库
+| 想做什么                      | 说明                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------- |
+| Fork 后部署到 Cloudflare      | [Workers 部署教程](docs/workers.md)：Git 自动部署、运行时变量、本地开发、自定义域名 |
+| 在服务器、电脑或 NAS 上部署   | [Docker 教程](docs/docker.md)：单容器、双服务、端口、挂载、更新和镜像体积           |
+| 使用 Node.js 或嵌入自己的程序 | [Node.js 与模块用法](docs/node.md)：源码运行、配置文件、npm 包、编程接口            |
+| 接入播放器或开发自己的客户端  | [HTTP 接口文档](docs/api.md)：参数、响应、鉴权、分页、旧接口和错误码                |
+| 配置表情、别名、Cookie 等     | [配置参考](docs/configuration.md)：全部变量、优先级、别名格式和匹配原理             |
+| 请求失败、没有评论、无法翻页  | [排错指南](docs/troubleshooting.md)                                                 |
 
-在 GitHub 点击仓库右上角 **Fork**。以下操作使用你自己的 fork，不需要发布 npm 包，也不需要准备服务器。
+## 快速开始
 
-### 2. 连接 Cloudflare
+### Cloudflare Workers
 
-1. 登录 Cloudflare 控制台，进入 **Workers & Pages**，创建应用并选择从 GitHub 导入仓库（Import a repository）。
-2. 授权 Cloudflare 访问你的 fork，选中仓库，生产分支选 `main`。
-3. Worker 名称使用 `music-review-api`。如果需要换名字，同时修改 fork 中 `wrangler.jsonc` 的 `name`，让两处一致。
-4. 展开构建设置，填写：
+Fork 仓库，在 Cloudflare **Workers & Pages** 中选择导入 GitHub 仓库，生产分支选择 `main`。使用以下设置：
 
-| 设置 | 值 |
-| --- | --- |
-| 根目录 / Root directory | 留空或填 `.`（仓库根目录） |
-| 构建命令 / Build command | `npm ci && npm run check` |
-| 部署命令 / Deploy command | `npm run deploy` |
-| 构建环境变量 `NODE_VERSION` | `22` |
+| 设置                    | 值                                                     |
+| ----------------------- | ------------------------------------------------------ |
+| Worker 名称             | `music-review-api`，与 `wrangler.jsonc` 的 `name` 一致 |
+| 根目录                  | 留空或 `.`                                             |
+| 构建命令                | `npm ci && npm run check`                              |
+| 部署命令                | `npm run deploy`                                       |
+| 构建变量 `NODE_VERSION` | `22`                                                   |
 
-5. 点击部署，等待构建成功。Cloudflare 会提供 `https://music-review-api.<你的子域>.workers.dev` 地址。
+部署后使用 Cloudflare 提供的 `https://music-review-api.<子域>.workers.dev/comments`。无需部署 api-enhanced，也无需发布 npm 包。详细步骤、变量填写位置和更新方法见 [Workers 教程](docs/workers.md)。
 
-选 **Workers** 的 Git 仓库部署流程；本项目没有静态网站输出目录。部署命令会用 Wrangler 打包 TypeScript。Cloudflare 的 Git 集成会处理构建与部署授权，无需把 Cloudflare API Token 提交到 GitHub。
+### Docker：单容器直连
 
-[Cloudflare GitHub 集成](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/) · [构建设置官方说明](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)
-
-### 3. 测试服务
-
-将下面的域名换成你的 Workers 地址：
-
-```bash
-curl -G 'https://music-review-api.example.workers.dev/comments' \
-  --data-urlencode 'title=Sunset' \
-  --data-urlencode 'artist=The Midnight' \
-  --data-urlencode 'album=Sunset' \
-  --data-urlencode 'duration=326'
-```
-
-正常响应包含 `comments`、`total`、`hasMore`，有下一页时还会返回 `nextCursor`。播放器使用相同的 `/comments` 地址。
-
-直接打开 `/comments` 而没有传歌名，会得到 HTTP `400` 和 `title is required`，说明服务已启动。根路径 `/` 用于兼容旧版查询参数。
-
-### 4. 可选配置
-
-在 Worker 的 **Settings → Variables and Secrets** 添加运行时配置，然后保存/部署。不要填到只影响构建过程的 Build variables。
-
-| 名称 | 默认 / 用途 |
-| --- | --- |
-| `REVIEW_API_MAP_EMOJI` | 默认开启。设为 `false`、`0`、`off` 或 `no` 保留 `[大笑]` 等原文字标签。 |
-| `API_USERNAME`、`API_PASSWORD` | 默认不启用鉴权。设置后使用下文的令牌访问；密码使用 Secret。 |
-| `CURSOR_SECRET` | 可选 Secret。设置后用于签名分页游标；保持稳定即可跨实例/部署继续翻页。修改后需要重新获取第一页。 |
-| `NETEASE_COOKIE` | 可选 Secret。上游需要登录或游客会话时使用。默认公开搜索与评论不要求填写。 |
-| `SONG_ALIASES_JSON` | 可选歌曲别名 JSON，格式见下文。Workers 不读取本地别名文件。 |
-| `WYY_API_BASE_URL` | 默认留空，直接连接网易云。填写 HTTP(S) 地址时改走已有 api-enhanced 服务。 |
-
-`wrangler.jsonc` 已启用 `keep_vars`，没有写入配置文件的控制台运行时变量会在后续代码部署时保留。不要提交密码或 Cookie 到仓库。
-
-### 5. 更新
-
-在 GitHub fork 页面点击 **Sync fork → Update branch**。连接了生产分支的 Cloudflare 会自动重新构建部署。Docker 镜像发布流程不参与 Worker 部署，不需要手动运行。
-
-## 请求接口
-
-### `GET /comments`
-
-| 参数 | 说明 |
-| --- | --- |
-| `title` | 必填，歌曲名称。 |
-| `artist` | 可选，艺人署名；建议填写。 |
-| `album` | 可选，专辑名称。 |
-| `duration` | 可选，秒数，支持小数；建议填写以区分长短版。 |
-| `sort` | `hot` 或 `latest`，默认 `hot`。 |
-| `page` | 从 `1` 开始，默认 `1`。 |
-| `limit` | `1–100`，默认 `20`。 |
-| `cursor` | 翻页时传上页 `nextCursor`；`latest` 从第二页起必须传。 |
-
-翻页时保留相同的歌名、艺人、专辑、时长、排序和每页条数。游标固定歌曲来源，因此不依赖同一个 Worker 实例或内存缓存。
-
-无可信匹配返回 HTTP `200` 和空评论；上游失败返回 `502`，查找和评论回退共享六秒时限，超过时限返回 `504`。第一页热评单独出现在 `hotComments`。表情映射同时处理评论和引用回复。
-
-### 旧版 `GET /`
-
-接受 `song_name`、`singer_name`、`album_name` 和可选 `token`；返回 `{code,msg,body}`。保留旧版歌曲选择方式和字段格式，新增接入建议使用 `/comments`。
-
-## 鉴权
-
-启用用户名/密码后，令牌为以下字符串拼接的 SHA-256 十六进制值：
-
-```text
-API_USERNAME + API_PASSWORD + 上游标识
-```
-
-直连模式的上游标识固定为 `netease:direct`。使用外部上游时，是实际配置的 `WYY_API_BASE_URL` 原值，与原有接口兼容。
-
-可在本地计算（填写自己的配置）：
+将 [compose.direct.yaml](compose.direct.yaml) 保存到本地，执行：
 
 ```bash
-API_USERNAME=friend API_PASSWORD='your-password' node --input-type=module -e \
-  "import {createHash} from 'node:crypto'; console.log(createHash('sha256').update(process.env.API_USERNAME+process.env.API_PASSWORD+'netease:direct').digest('hex'))"
+docker compose -f compose.direct.yaml up -d
 ```
 
-`/comments` 使用 `Authorization: Bearer <令牌>` 请求头，也兼容 `token` 查询参数；旧版根路径使用 `token` 查询参数。
+接口地址为 `http://服务器地址:8383/comments`。适用于 `linux/amd64` 和 `linux/arm64`。
 
-## 匹配方式
-
-歌名、艺人、专辑共用名称规范化和别名字段读取，支持大小写、全半角、标点、繁简字，以及假名或韩文转写。上游主名称、译名和别名共同参与艺人识别，同名候选会结合歌曲、艺人 ID 和时长消歧。
-
-歌名、艺人、时长、专辑的基础权重为 35、30、30、5。时长会考虑客户端按秒取整的误差。版本属性使用集中词表，现场、混音、重录、内容分级、地点及年份等信息继续参与区分。
-
-候选会先归入可信录音组，再在同组内查询评论数量。不同专辑 ID 的发行可以放在不同曲序；同一发行内的曲序冲突仍参与检查。缺少可信结果时，会补查艺人或专辑目录；空评论或可重试错误只会回退到同一录音的其他条目。
-
-## 本地歌曲别名
-
-在 `SONG_ALIASES_JSON` 中填写以网易云歌曲 ID 为键的 JSON。配置会校验 ID 和名称列表：
-
-```json
-{
-  "34478601": {
-    "titles": ["自定义歌名"],
-    "artists": ["西野加奈", "Kana Nishino"],
-    "albums": ["自定义专辑名"]
-  }
-}
-```
-
-大小写、全半角、标点、繁简字等共用名称处理。假名和韩文转写作为辅助证据；汉字读音或任意译名仍需要上游或本地别名数据。艺人同名消歧不凭评论量决定身份；评论数量只在可信录音组内用于选择来源。
-
-## Docker 部署
-
-镜像提供 `linux/amd64` 和 `linux/arm64`，适用于 Linux 服务器、NAS 以及运行 Docker Desktop 的电脑。
-
-### 使用已发布镜像
-
-将仓库的 [compose.yaml](compose.yaml) 放在部署目录，执行：
+如需同时部署 api-enhanced，使用原有的 [compose.yaml](compose.yaml)：
 
 ```bash
 docker compose up -d
 ```
 
-Compose 保留原来的两个服务：`review-api` 和 `api-enhanced`。仅评论接口暴露 `8383` 端口，上游通过内部网络连接；已有的 `WYY_API_BASE_URL` 和鉴权令牌计算方式不变。
+两种方案选择一种即可。旧部署继续使用原文件；切换上游会改变访问令牌，需要同步更新客户端。环境变量示例见 [examples/compose.env.example](examples/compose.env.example)，操作细节见 [Docker 教程](docs/docker.md)。
 
-可在同目录的 `.env` 设置端口、鉴权及表情开关：
+### Node.js
 
-```dotenv
-REVIEW_API_PORT=8383
-REVIEW_API_USERNAME=
-REVIEW_API_PASSWORD=
-REVIEW_API_MAP_EMOJI=true
-```
-
-Compose 使用 `latest` 和 `pull_policy: always`。更新已发布镜像时执行：
+安装 Node.js 22 或更新版本，在仓库根目录执行：
 
 ```bash
-docker compose pull
-docker compose up -d
+npm ci
+npm run build
+npm start
 ```
 
-### 运行本地源码
+默认监听 `0.0.0.0:8383`。有 `.env` 时可用 `node --env-file=.env dist/node.js` 启动；`npm start` 不会自动加载 `.env`。配置文件和模块调用见 [Node.js 教程](docs/node.md)。
 
-本地修改发布到镜像前，可以自行构建。默认直连网易云：
+## 发送请求
+
+将域名或端口换成自己的地址，填入曲库里的歌曲信息：
 
 ```bash
-docker build -t music-review-api:local .
-docker run --rm -p 8383:8383 music-review-api:local
+curl -G 'http://localhost:8383/comments' \
+  --data-urlencode 'title=歌曲名称' \
+  --data-urlencode 'artist=艺人名称' \
+  --data-urlencode 'album=专辑名称' \
+  --data-urlencode 'duration=241' \
+  --data-urlencode 'sort=hot' \
+  --data-urlencode 'limit=20'
 ```
 
-也可把本地镜像用于原来的 Compose 网络，继续连接 api-enhanced。`Dockerfile` 通过 `npm ci` 和 `npm run build` 构建，只在运行镜像安装生产依赖。源码、编译和运行均不需要其他语言工具链。
+`title` 必填，其他歌曲信息可省略；建议至少提供艺人和时长。`duration` 单位为**秒**，支持小数，4 分 01 秒应传 `241`，不要传 `241000` 或 `4:01`。专辑不确定时可以省略。
 
-## 本地开发和 Node.js
+新客户端使用 `GET /comments`，响应包含 `comments`、`hasMore` 和可选的 `total`、`hotComments`、`nextCursor`。旧客户端可使用根路径 `/` 的 `song_name`、`singer_name`、`album_name` 参数。两种接口的参数和响应不同，完整示例见 [HTTP 接口文档](docs/api.md)。
 
-需要 Node.js 22 或更新版本：
+未开启鉴权时，打开 `/comments` 但没有传入参数会返回 HTTP `400` 和 `title is required`，可用于确认服务已启动。
+
+## 常用配置
+
+| 变量                           | 用途                                                    |
+| ------------------------------ | ------------------------------------------------------- |
+| `REVIEW_API_MAP_EMOJI=false`   | 关闭默认开启的表情映射，保留 `[大笑]` 等文字标签        |
+| `API_USERNAME`、`API_PASSWORD` | 启用访问令牌；[计算与使用方法](docs/api.md#鉴权)        |
+| `NETEASE_COOKIE`               | 直连网易云时使用的可选 Cookie                           |
+| `WYY_API_BASE_URL`             | 留空直连；填写 api-enhanced 的 HTTP(S) 根地址则转发请求 |
+| `SONG_ALIASES_JSON`            | 自定义歌曲、艺人和专辑别名                              |
+| `CURSOR_SECRET`                | 可选的稳定分页签名密钥，多实例使用相同值                |
+
+这些是**服务运行时变量**。Compose 的 `.env` 使用 `REVIEW_API_USERNAME` 等输入名，Node.js/Workers 使用 `API_USERNAME`；不要混用。完整配置、示例文件和优先级见 [配置参考](docs/configuration.md)。
+
+## 镜像与更新
+
+发布镜像为 `ghcr.io/fhwangyinan/review-api`，提供 `latest` 和版本号标签。Compose 使用 `pull_policy: always`，在启动时检查镜像；运行中的容器不会因此自动更新。拉取并重建：
+
+```bash
+docker compose -f compose.direct.yaml pull
+docker compose -f compose.direct.yaml up -d
+```
+
+双服务部署去掉 `-f compose.direct.yaml`。固定版本、回退、自行构建以及压缩下载体积与磁盘占用的区别见 [Docker 镜像说明](docs/docker.md#镜像体积与本地构建)。源码改动需要重新构建镜像才会生效，已发布版本的镜像不会随主分支自动改变。
+
+## 开发与验证
 
 ```bash
 npm ci
 npm run validate
-npm run dev
 ```
 
-`npm run dev` 启动本地 Workers 运行时；本地配置写在 `.dev.vars`，格式如 `REVIEW_API_MAP_EMOJI=false`。该文件已被 Git 忽略。
+验证覆盖类型和格式检查、匹配与接口回归、Node.js 源码入口和容器打包入口、真实 workerd 运行时、Worker 构建及 npm 打包。CI 还会构建两种架构的容器，记录压缩层体积，并验证启动、中文匹配、加密、表情、分页和 HTTPS。
 
-运行 Node.js HTTP 服务：
+`npm run dev` 启动本地 Workers；`npm run build` 编译 Node.js/模块；`npm run build:container` 生成容器用的单文件包。更多命令见 [开发说明](docs/node.md#开发命令)。
 
-```bash
-npm run build
-PORT=8383 npm start
-```
+匹配需要可信的歌名和艺人证据，评论数量只在可信录音组内用于选源。上游缺失、登录限制、地区网络和元数据错误仍可能导致空评论。能力范围与排错方法见 [匹配说明](docs/configuration.md#匹配方式与能力范围) 和 [排错指南](docs/troubleshooting.md)。
 
-环境变量与 Workers 一致。Node.js 还支持工作目录的 `config.conf`（`[api]` 节）及 `SONG_ALIASES_FILE=/path/song-aliases.json`；环境变量优先。`config.conf` 不存在时不会自动创建。
-
-npm 模块可以通过本地包安装使用，当前源码迁移不包含 npm 注册表发布：
-
-```bash
-npm pack
-# 在另一个项目中 npm install /path/music-review-api-<版本号>.tgz
-```
-
-```ts
-import { createReviewApi } from 'music-review-api';
-
-const api = createReviewApi({ mapEmoji: true });
-const response = await api.fetch(new Request(
-  'https://example.test/comments?title=Sunset&artist=The%20Midnight&duration=326'
-));
-```
-
-在自己的 Worker 项目里，也可用 `export { default } from 'music-review-api/worker'` 引入已经安装的本地包，Wrangler 入口指向你自己的文件。
-
-模块提供 `createReviewApi`、`SongLookup`、`SongAliases`、`NeteaseTransport`、`ApiEnhancedTransport` 和表情映射函数，Node.js 与 Workers 共用匹配核心。
-
-## 测试与兼容性
-
-- `test/fixtures/v1.3.5.json` 保留原有版本的接口参考数据，逐项比较 HTTP 响应和最终评论歌曲 ID。所有检查均通过 npm 运行。
-- 保留原有 85 项回归，并加入不同发行/同发行曲序冲突测试；覆盖鉴权、录音版本、艺人别名、异常回退和跨实例游标。
-- 额外检查日文罗马字、全部 11172 个韩文音节及音变例子、繁简词组转换。
-- 本地 workerd 测试覆盖真实 Worker 入口、eapi/weapi 加密、独立取数、外部 api-enhanced、鉴权及表情开关。
-- `npm run validate` 检查类型、格式、测试、Node.js 构建、Worker 打包与运行时，以及 npm 打包清单。
-
-新增匹配场景时，在 TypeScript 测试中添加上游模拟数据和预期歌曲 ID。参考数据用于保持兼容性；修改匹配规则时应保留原有保护用例，并添加对应的正反例。
-
-Workers 免费版有 CPU、子请求和每日请求额度限制；等待上游网络响应不占 CPU 时间。可运行不代表所有冷缓存复杂查询都保证落在免费额度内，部署后应在 Metrics 查看 CPU time 和资源超限错误。本项目不依赖付费存储或 Durable Objects；内存缓存只提供加速，实例回收后会重新查询。[官方额度说明](https://developers.cloudflare.com/workers/platform/limits/)
+代码使用 [MIT License](LICENSE)；第三方数据和组件说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,0 +1,7 @@
+{
+  "123456789": {
+    "titles": ["自定义歌名", "Custom Song Title"],
+    "artists": ["自定义艺人名", "Artist Alias"],
+    "albums": ["自定义专辑名"]
+  }
+}

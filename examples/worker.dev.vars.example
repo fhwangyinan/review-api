@@ -1,0 +1,7 @@
+# Copy to .dev.vars in the repository root. Used by npm run dev, not production.
+REVIEW_API_MAP_EMOJI=true
+API_USERNAME=
+API_PASSWORD=
+# WYY_API_BASE_URL=https://your-api-enhanced.example.com
+# NETEASE_COOKIE=your-cookie
+# CURSOR_SECRET=replace-with-a-long-random-value

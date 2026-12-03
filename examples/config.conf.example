@@ -1,0 +1,7 @@
+# Optional Node.js configuration. Copy to config.conf in the working directory.
+# Environment variables take precedence, including explicitly empty values.
+[api]
+default_port=8383
+username=
+password=
+wyy_api_base_url=
