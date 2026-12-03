@@ -1,35 +1,122 @@
 # 歌曲评论接口
 
-## 部署
+通过 HTTP 查询网易云音乐的歌曲评论，适用于支持自定义评论接口的播放器、网页和脚本。服务根据歌名、艺人、专辑和时长匹配录音，支持热评、按时间排序和分页。
 
-将 [compose.yaml](compose.yaml) 导入 NAS 的 Docker 管理器，或在文件所在目录运行：
+## 快速部署
+
+可以部署在 Linux 服务器、虚拟机、支持容器的 NAS，或运行 Docker Desktop 的 macOS 和 Windows 电脑上。服务提供 `linux/amd64` 和 `linux/arm64` 镜像。先确认 `docker compose version` 能正常执行。[Docker Compose 安装说明](https://docs.docker.com/compose/install/)
+
+将 [compose.yaml](compose.yaml) 保存到部署目录，在该目录运行以下命令。使用图形化容器管理器时，可以把同一个 Compose 文件导入为项目并启动。
 
 ```sh
 docker compose up -d
+docker compose ps
 ```
 
-Compose 会在每次执行 `docker compose up -d` 时拉取两个服务的最新镜像，并用新镜像更新容器。评论接口地址为 `http://NAS_IP:8383/comments`，将 `NAS_IP` 换成实际的 NAS 地址。需要改端口时，在同目录的 `.env` 中设置 `REVIEW_API_PORT`。
+默认启动两个服务。`review-api` 提供评论接口，通过 Compose 内部网络访问 `api-enhanced`。宿主机只映射 `review-api` 的 `8383` 端口。
+
+| 从哪里访问 | 接口地址 |
+| --- | --- |
+| 部署服务的电脑 | `http://127.0.0.1:8383/comments` |
+| 同一局域网的其他设备 | `http://部署主机的局域网IP:8383/comments` |
+| 同一个 Compose 网络里的其他容器 | `http://review-api:8383/comments` |
+
+服务端口可以用下方的 `.env` 改。测试是否能连通时，可以先请求 `http://127.0.0.1:8383/comments`。默认配置下收到 HTTP `400` 和 `title is required`，说明评论服务已启动。
+
+### 更新和查看日志
+
+```sh
+docker compose up -d
+docker compose logs --tail=100 review-api api-enhanced
+```
+
+示例 Compose 使用 `latest` 和 `pull_policy: always`，每次执行 `up` 会检查镜像，有更新时重建对应容器。更新 Compose 文件中的环境变量后，也用 `up -d` 应用新配置。
+
+## 配置
+
+在 `compose.yaml` 同目录创建 `.env`，只填要调整的项目即可。支持环境变量的图形化管理器也可以直接设置这些变量。
+
+| 变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `REVIEW_API_PORT` | `8383` | 宿主机访问端口。例如设置为 `9080` 后，客户端地址也改用 `9080`。 |
+| `REVIEW_API_MAP_EMOJI` | `true` | 把评论、热评和引用回复里的常用标签转成 emoji。设为 `false` 保留原始标签。 |
+| `REVIEW_API_USERNAME` | 空 | 可选的鉴权用户名。 |
+| `REVIEW_API_PASSWORD` | 空 | 可选的鉴权密码。 |
+
+例如，在宿主机使用 `9080` 端口并保留原始表情标签。
+
+```dotenv
+REVIEW_API_PORT=9080
+REVIEW_API_MAP_EMOJI=false
+```
+
+表情映射默认开启，例如 `[红心][笑哭了]` 会显示成 ❤️😂。未收录的标签会保留原文。
+
+### 使用已有的上游服务
+
+如果已有运行中的 `api-enhanced`，可以在 `compose.yaml` 的 `review-api.environment` 中把 `WYY_API_BASE_URL` 改成评论容器能访问的上游地址，例如 `http://192.168.1.20:3000`。然后仅启动评论服务。
+
+```sh
+docker compose up -d --no-deps review-api
+```
+
+连接另一台机器上的服务时，填写那台机器的地址和端口。容器里的 `127.0.0.1` 指向容器自身。
+
+### 可选鉴权
+
+需要鉴权时，在 `.env` 中同时设置 `REVIEW_API_USERNAME` 和 `REVIEW_API_PASSWORD`，再运行 `docker compose up -d review-api`。请求头使用 `Authorization: Bearer <令牌>`。令牌是用户名、密码和容器中实际使用的 `WYY_API_BASE_URL` **按顺序拼接后**计算的 SHA-256 十六进制值。默认上游地址为 `http://api-enhanced:3000`。
+
+下面的 Shell 示例使用演示凭据，替换成 `.env` 里的实际值后执行。
+
+```sh
+review_username='my-user'
+review_password='my-password'
+review_upstream='http://api-enhanced:3000'
+review_token=$(printf '%s' "${review_username}${review_password}${review_upstream}" | openssl dgst -sha256 | awk '{print $NF}')
+curl -G 'http://127.0.0.1:8383/comments' \
+  -H "Authorization: Bearer $review_token" \
+  --data-urlencode 'title=Viva la Vida' \
+  --data-urlencode 'artist=Coldplay'
+```
 
 ## 查询评论
 
-把上面的地址填入客户端的评论服务设置即可。也可以直接发送 `GET` 请求：
+支持自定义评论接口的客户端可填写 `http://部署主机地址:8383/comments`。直接调用时，对 `/comments` 发送 `GET` 请求。
+
+下面是 Bash/Zsh 示例。使用 Windows PowerShell 时，可以调用 `curl.exe`，将参数写在同一行。
 
 ```sh
-curl -G 'http://NAS_IP:8383/comments' \
-  --data-urlencode 'title=歌曲名' \
-  --data-urlencode 'artist=歌手名' \
+curl -G 'http://127.0.0.1:8383/comments' \
+  --data-urlencode 'title=Viva la Vida' \
+  --data-urlencode 'artist=Coldplay' \
+  --data-urlencode 'album=Viva La Vida or Death and All His Friends' \
+  --data-urlencode 'duration=242' \
   --data-urlencode 'sort=hot'
 ```
 
-- `title` 必填。可加 `artist`、`album` 和 `duration`（歌曲时长，单位为秒，可填小数）区分同名录音。
-- 歌名和艺人名支持繁简字、日文假名、韩文及上游收录的译名和别名。查询现场版、混音版等录音时，请保留歌名里的版本标记。匹配不明确时会返回空评论列表。
-- `sort` 可填 `hot`（热度）或 `latest`（时间），默认 `hot`。
-- `page` 从 `1` 开始，`limit` 默认 `20`，范围为 `1` 到 `100`。
-- 返回的 `hasMore` 为 `true` 时可请求下一页。保持查询参数和排序一致，将 `page` 加一，原样传回上页的 `nextCursor` 作为 `cursor`。游标会把后续页面绑定到同一录音。
+| 参数 | 用途 |
+| --- | --- |
+| `title` | 必填。歌曲标题。查询现场版、混音版或电台剪辑版时，保留标题中的版本标记。 |
+| `artist` | 可选。表演艺人。建议传入主艺人，以区分同名歌和翻唱。 |
+| `album` | 可选。专辑名称，帮助区分不同发行或录音。 |
+| `duration` | 可选。歌曲时长，单位为秒，支持小数。能帮助区分长短版。 |
+| `sort` | 可选。`hot` 按热度，`latest` 按时间。默认 `hot`。 |
+| `page` | 可选。从 `1` 开始，默认 `1`。 |
+| `limit` | 可选。每页条数，范围为 `1` 到 `100`，默认 `20`。 |
+| `cursor` | 翻页时填上页返回的 `nextCursor`。按时间排序从第二页开始必须传。 |
 
-## 可选歌曲别名
+匹配使用歌名、艺人、专辑和时长，支持繁简字、日文假名、韩文及上游收录的译名和别名。搜索缺少可信候选时会尝试艺人或专辑目录。同一版本有多个可信条目时，可以优先选择有评论的条目。
 
-如果上游未收录常用译名，可以在 `compose.yaml` 同目录创建 `song-aliases.json`，以确定的上游歌曲 ID 为键填写别名。`titles`、`artists` 和 `albums` 按需填写。
+### 返回与分页
+
+- `comments` 是当前页的评论数组。没有匹配到可信录音或没有评论时，返回空数组。
+- `hotComments` 是额外的精选热评，可能出现在按热度查询的第一页。
+- `total` 是上游提供的评论总数，可能省略。
+- `hasMore` 为 `true` 时，将 `page` 加一，并把 `nextCursor` 原样传给 `cursor`。后续页面保持歌名、艺人、专辑、时长、排序和每页条数一致。换歌或改排序后，从第一页重新查询。
+
+## 本地歌曲别名
+
+上游未收录的译名、罗马字或专辑别名，可以按确定的上游歌曲 ID 写入 `song-aliases.json`。`titles`、`artists` 和 `albums` 均可按需填写。
 
 ```json
 {
@@ -41,7 +128,7 @@ curl -G 'http://NAS_IP:8383/comments' \
 }
 ```
 
-在同目录添加 `compose.override.yaml`，或者在 NAS 管理器中把下面的配置合并到 `review-api` 服务。
+把 JSON 放在部署目录，再添加同目录的 `compose.override.yaml`。使用图形化编辑器时，也可以把下面的配置合并到 `review-api` 服务中。
 
 ```yaml
 services:
@@ -52,8 +139,14 @@ services:
       - ./song-aliases.json:/app/song-aliases.json:ro
 ```
 
-首次挂载时运行 `docker compose up -d`。修改别名文件后运行 `docker compose restart review-api` 重新读取。
+首次挂载时运行 `docker compose up -d review-api`。之后只修改 JSON 内容时，运行 `docker compose restart review-api` 重新读取。
 
-## 可选鉴权
+## 常见问题
 
-在 `.env` 中设置 `REVIEW_API_USERNAME` 和 `REVIEW_API_PASSWORD` 后，请在请求头中填写 `Authorization: Bearer <令牌>`。令牌为用户名、密码和 Compose 中的 `WYY_API_BASE_URL`（默认 `http://api-enhanced:3000`）依次拼接后计算的 SHA-256 十六进制值。
+| 现象 | 排查方法 |
+| --- | --- |
+| 无法连接 | 用 `docker compose ps` 查看服务状态，检查实际映射端口和访问地址。其他设备应使用部署主机的 IP 或域名。 |
+| HTTP `400` | 检查是否传了 `title`，以及 `sort`、`page`、`cursor` 是否有效。翻页游标失效时从第一页重新查询。 |
+| HTTP `403` | 检查请求头是否带有 Bearer 令牌，并确认计算令牌时使用的是实际的 `WYY_API_BASE_URL`。 |
+| HTTP `502` 或 `504` | 查看两个服务的日志，确认评论容器能访问上游，上游也能发起搜索和评论请求。 |
+| HTTP `200` 但评论为空 | `no_candidate` 表示未找到相符候选，`below_threshold` 表示证据不足，`matched_no_comments` 表示已匹配歌曲但没有可返回的评论。补充艺人、专辑或时长有助于区分录音。 |

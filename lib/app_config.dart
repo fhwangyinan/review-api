@@ -5,8 +5,15 @@ class AppConfig {
   final int port;
   final String username;
   final String password;
+  final bool mapCommentEmoji;
 
-  AppConfig({required this.wyyApiBaseUrl, required this.port, required this.username, required this.password});
+  AppConfig({
+    required this.wyyApiBaseUrl,
+    required this.port,
+    required this.username,
+    required this.password,
+    this.mapCommentEmoji = true,
+  });
 
   static const _defaultConfig = '''
 [api]
@@ -29,7 +36,17 @@ password=123456
 
     final password = Platform.environment['API_PASSWORD'] ?? fileConfig['password'] ?? '';
 
-    return AppConfig(wyyApiBaseUrl: wyyApiBaseUrl, port: port, username: username, password: password);
+    final mapEmoji = Platform.environment['REVIEW_API_MAP_EMOJI']
+        ?.trim()
+        .toLowerCase();
+
+    return AppConfig(
+      wyyApiBaseUrl: wyyApiBaseUrl,
+      port: port,
+      username: username,
+      password: password,
+      mapCommentEmoji: !const {'false', '0', 'off', 'no'}.contains(mapEmoji),
+    );
   }
 
   static Future<void> _ensureConfigFile() async {

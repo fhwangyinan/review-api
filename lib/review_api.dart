@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:review_api/app_config.dart';
+import 'package:review_api/comment_emoji.dart';
 import 'package:review_api/https_utils.dart';
 import 'package:review_api/model/songs_comment.dart';
 import 'package:review_api/model/songs_wyy.dart';
@@ -142,6 +143,11 @@ class GetCommentList {
           comments is! List) {
         throw const FormatException('Unexpected /comment/new response');
       }
+      final featured = data['hotComments'];
+      if (page == 1 && comments.isEmpty &&
+          (sort != 'hot' || featured is! List || featured.isEmpty)) {
+        print('Comment lookup: matched_no_comments id=$songId');
+      }
 
       final lastComment = comments.lastOrNull;
       final nextUpstreamCursor =
@@ -156,9 +162,13 @@ class GetCommentList {
           (sort == 'hot' || nextUpstreamCursor != null);
 
       return jsonResponse(200, {
-        'comments': comments,
-        if (sort == 'hot' && page == 1 && data['hotComments'] is List)
-          'hotComments': data['hotComments'],
+        'comments': config.mapCommentEmoji
+            ? mapCommentListEmoji(comments)
+            : comments,
+        if (sort == 'hot' && page == 1 && featured is List)
+          'hotComments': config.mapCommentEmoji
+              ? mapCommentListEmoji(featured)
+              : featured,
         if (data['totalCount'] != null) 'total': data['totalCount'],
         'hasMore': hasMore,
         if (hasMore)
@@ -288,7 +298,7 @@ class GetCommentList {
             commentId: item['commentId'].toString(),
             nick: item['user']['nickname'] ?? '',
             avatarurl: item['user']['avatarUrl'],
-            content: item['content'] ?? '',
+            content: _commentContent(item['content'] ?? ''),
             praiseNum: item['likedCount'],
             createTime: item['time'] ~/ 1000,
             type: 2,
@@ -303,7 +313,7 @@ class GetCommentList {
             commentId: item['commentId'].toString(),
             nick: item['user']['nickname'] ?? '',
             avatarurl: item['user']['avatarUrl'],
-            content: item['content'] ?? '',
+            content: _commentContent(item['content'] ?? ''),
             praiseNum: item['likedCount'],
             createTime: item['time'] ~/ 1000,
             type: 2,
@@ -317,6 +327,9 @@ class GetCommentList {
 
     return [];
   }
+
+  String _commentContent(String text) =>
+      config.mapCommentEmoji ? mapCommentEmoji(text) : text;
 
   // Fetch song info from search API
   Future<SongsWYY> getSongInfo(String song, String artist, String album) async {

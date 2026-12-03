@@ -11,6 +11,7 @@ services:
       WYY_API_BASE_URL: http://api-enhanced:3000
       API_USERNAME: "${REVIEW_API_USERNAME:-}"
       API_PASSWORD: "${REVIEW_API_PASSWORD:-}"
+      REVIEW_API_MAP_EMOJI: "${REVIEW_API_MAP_EMOJI:-true}"
 
   api-enhanced:
     image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest

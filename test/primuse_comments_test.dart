@@ -20,6 +20,11 @@ void main() {
   late List<Map<String, Object?>> cloudTracks;
   late List<Map<String, Object?>> radioTracks;
   late List<Map<String, Object?>> detailTracks;
+  late Map<String, List<Map<String, Object?>>> tracksByKeyword;
+  late List<Map<String, Object?>> catalogArtists;
+  late List<Map<String, Object?>> artistAlbums;
+  late Map<int, List<Map<String, Object?>>> releaseTracks;
+  late Map<int, int> commentTotals;
   late Set<int> upstreamConnections;
 
   const comment = {
@@ -71,6 +76,11 @@ void main() {
     cloudTracks = [];
     radioTracks = [];
     detailTracks = [];
+    tracksByKeyword = {};
+    catalogArtists = [];
+    artistAlbums = [];
+    releaseTracks = {};
+    commentTotals = {};
     commentPage = {
       'comments': [comment],
       'totalCount': 95,
@@ -83,21 +93,33 @@ void main() {
       upstreamConnections.add(incoming.connectionInfo!.remotePort);
       final response = incoming.response;
       response.headers.contentType = ContentType.json;
-      if (incoming.uri.path == '/search' ||
+      final params = incoming.uri.queryParameters;
+      if (params['type'] == '100' || params['type'] == '10') {
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'result': params['type'] == '100'
+                ? {'artists': catalogArtists}
+                : {'albums': []},
+          }),
+        );
+      } else if (incoming.uri.path == '/search' ||
           incoming.uri.path == '/cloudsearch') {
         response.write(
           jsonEncode({
             'code': 200,
             'result': {
-              'songs': switch (incoming.uri.path) {
-                '/search' => searchTracks,
-                _
-                    when incoming.uri.queryParameters['keywords']!.contains(
-                      '(Radio Edit)',
-                    ) =>
-                  radioTracks,
-                _ => cloudTracks,
-              },
+              'songs':
+                  tracksByKeyword[params['keywords']] ??
+                  switch (incoming.uri.path) {
+                    '/search' => searchTracks,
+                    _
+                        when incoming.uri.queryParameters['keywords']!.contains(
+                          '(Radio Edit)',
+                        ) =>
+                      radioTracks,
+                    _ => cloudTracks,
+                  },
             },
           }),
         );
@@ -112,10 +134,29 @@ void main() {
                 .toList(),
           }),
         );
+      } else if (incoming.uri.path == '/artist/album') {
+        response.write(jsonEncode({'code': 200, 'hotAlbums': artistAlbums}));
+      } else if (incoming.uri.path == '/album') {
+        response.write(
+          jsonEncode({
+            'code': 200,
+            'songs': releaseTracks[int.parse(params['id']!)] ?? [],
+          }),
+        );
+      } else if (incoming.uri.path == '/comment/music') {
+        response.write(jsonEncode({'code': 200, 'total': 2, ...commentPage}));
       } else if (incoming.uri.path == '/comment/new') {
         response.statusCode = commentStatus;
+        final total = commentTotals[int.parse(params['id']!)];
         response.write(
-          jsonEncode({'code': commentStatus, 'data': commentPage}),
+          jsonEncode({
+            'code': commentStatus,
+            'data': {
+              ...commentPage,
+              'totalCount': ?total,
+              if (total == 0) 'comments': [],
+            },
+          }),
         );
       } else {
         response.statusCode = 404;
@@ -232,6 +273,98 @@ void main() {
       jsonDecode(await next.readAsString()),
       isNot(contains('hotComments')),
     );
+  });
+
+  test(
+    'maps comment, featured comment and quoted reply emoji by default',
+    () async {
+      final replies = [
+        {
+          'content': '[抱抱你]',
+          'user': {'nickname': '[红心]'},
+        },
+        {'content': null},
+      ];
+      commentPage['comments'] = [
+        {...comment, 'content': '太好听了[超好听][笑哭了] [没收录]', 'beReplied': replies},
+      ];
+      commentPage['hotComments'] = [
+        {...comment, 'content': '[红心][闪烁]'},
+      ];
+
+      final result = await service.primuse(
+        request({'title': '晴天', 'artist': '周杰伦'}),
+      );
+      final page = jsonDecode(await result.readAsString()) as Map;
+      final formatted = (page['comments'] as List).single as Map;
+      expect(formatted['content'], '太好听了🎵😂 [没收录]');
+      expect(formatted['beReplied'], [
+        {
+          'content': '🫂',
+          'user': {'nickname': '[红心]'},
+        },
+        {'content': null},
+      ]);
+      expect((page['hotComments'] as List).single['content'], '❤️✨');
+    },
+  );
+
+  test('keeps all comment emoji labels when mapping is disabled', () async {
+    service.close();
+    service = GetCommentList(
+      AppConfig(
+        wyyApiBaseUrl: config.wyyApiBaseUrl,
+        port: 0,
+        username: '',
+        password: '',
+        mapCommentEmoji: false,
+      ),
+    );
+    commentPage['comments'] = [
+      {
+        ...comment,
+        'content': '[红心][庆祝]',
+        'beReplied': [
+          {'content': '[很棒]'},
+        ],
+      },
+    ];
+    commentPage['hotComments'] = [
+      {...comment, 'content': '[加油呀]'},
+    ];
+
+    final result = await service.primuse(
+      request({'title': '晴天', 'artist': '周杰伦'}),
+    );
+    final page = jsonDecode(await result.readAsString()) as Map;
+    expect(page['comments'], commentPage['comments']);
+    expect(page['hotComments'], commentPage['hotComments']);
+  });
+
+  test('maps legacy comments and hot comments', () async {
+    final legacyComment = {
+      ...comment,
+      'user': {'nickname': '听众', 'avatarUrl': 'https://example.com/avatar.png'},
+      'likedCount': 10,
+    };
+    commentPage['comments'] = [
+      {...legacyComment, 'content': '[EMO听歌]'},
+    ];
+    commentPage['hotComments'] = [
+      {...legacyComment, 'content': '[单曲循环]'},
+    ];
+
+    final result = await service.init(
+      Request(
+        'GET',
+        Uri.http('localhost', '/', {'song_name': '晴天', 'singer_name': '周杰伦'}),
+      ),
+    );
+    final page = jsonDecode(await result.readAsString()) as Map;
+    expect((page['body'] as List).map((item) => item['content']), [
+      '🔂',
+      '😔🎧',
+    ]);
   });
 
   test(
@@ -649,6 +782,52 @@ void main() {
   );
 
   test(
+    'allows an official single to omit an additional credited guest',
+    () async {
+      searchTracks = [
+        {
+          ...track(
+            420480815,
+            'Get Lucky (Radio Edit)',
+            'Daft Punk',
+            album: 'Sunny Songs',
+            durationMs: 248476,
+          ),
+          'ar': [
+            {'id': 69491, 'name': 'Nile Rodgers'},
+            {'id': 90513, 'name': 'Daft Punk'},
+            {'id': 41151, 'name': 'Pharrell Williams'},
+          ],
+          'cp': 7001,
+        },
+        {
+          ...track(
+            26217522,
+            'Get Lucky (Radio Edit)',
+            'Daft Punk',
+            album: 'Get Lucky (Radio Edit)',
+            durationMs: 248430,
+          ),
+          'ar': [
+            {'id': 90513, 'name': 'Daft Punk'},
+            {'id': 41151, 'name': 'Pharrell Williams'},
+          ],
+          'cp': 7001,
+        },
+      ];
+      await service.primuse(
+        request({
+          'title': 'Get Lucky (Radio Edit)',
+          'artist': 'Daft Punk、Pharrell Williams、Nile Rodgers',
+          'album': 'Get Lucky (Radio Edit)',
+          'duration': '248',
+        }),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '26217522');
+    },
+  );
+
+  test(
     'checks another detail batch and reports an unavailable detail upstream',
     () async {
       searchTracks = [
@@ -830,6 +1009,198 @@ void main() {
         '/comment/new',
       ]);
       expect(upstreamConnections, hasLength(1));
+    },
+  );
+
+  test(
+    'accepts bilingual and parenthetical artist credits without picking a cover',
+    () async {
+      searchTracks = [
+        track(1298092683, '不是因为天气晴朗才爱你', '理想混蛋Bestards', durationMs: 240753),
+        track(1372806543, '不是因为天气晴朗才爱你', '丁芙妮', durationMs: 239544),
+        track(1941624856, '소나기', '曺薇娟', album: 'MY', durationMs: 187586),
+        track(1941624838, 'Drive', '曺薇娟', album: 'MY', durationMs: 201613),
+      ];
+      for (final (title, artist, duration, id) in [
+        ('不是因为天气晴朗才爱你', '理想混蛋', '240', '1298092683'),
+        ('소나기', '曺薇娟 (MIYEON)', '187', '1941624856'),
+        ('Drive', '曺薇娟 (MIYEON)', '201', '1941624838'),
+      ]) {
+        await service.primuse(
+          request({'title': title, 'artist': artist, 'duration': duration}),
+        );
+        expect(upstreamRequests.last.queryParameters['id'], id);
+      }
+    },
+  );
+
+  test(
+    'preserves the raw Japanese title when searching without its bracketed artist credit',
+    () async {
+      searchTracks = [];
+      tracksByKeyword = {
+        'ス・リ・ル': [
+          track(
+            739986,
+            'ス・リ・ル',
+            'Hey! Say! JUMP',
+            album: 'SUPER DELICATE',
+            durationMs: 206077,
+          ),
+        ],
+      };
+      await service.primuse(
+        request({
+          'title': 'ス・リ・ル [Hey! Say! BEST]',
+          'artist': 'Hey!Say!JUMP',
+          'album': 'SUPER DELICATE',
+          'duration': '206',
+        }),
+      );
+      expect(
+        upstreamRequests.first.queryParameters['keywords'],
+        'ス・リ・ル [Hey! Say! BEST] Hey!Say!JUMP',
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '739986');
+    },
+  );
+
+  test(
+    'recovers an original from the identified artist album instead of a misleading upload',
+    () async {
+      final clip = {
+        'id': 3359847162,
+        'name': '兰亭序',
+        'ar': [
+          {'id': 0, 'name': '周杰伦.'},
+        ],
+        'al': {'name': '孤独本是常态'},
+        'dt': 50432,
+      };
+      searchTracks = [clip];
+      detailTracks = searchTracks;
+      catalogArtists = [
+        {'id': 51128649, 'name': '周杰伦.'},
+        {
+          'id': 6452,
+          'name': '周杰伦',
+          'alias': ['Jay Chou'],
+        },
+      ];
+      artistAlbums = [
+        {'id': 18877, 'name': '魔杰座'},
+      ];
+      releaseTracks = {
+        18877: [
+          {
+            'id': 185701,
+            'name': '兰亭序',
+            'ar': [
+              {'id': 6452, 'name': '周杰伦'},
+            ],
+            'dt': 253960,
+          },
+        ],
+      };
+      final result = await service.primuse(
+        request({'title': '兰亭序', 'artist': '周杰伦', 'album': '魔杰座'}),
+      );
+      expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+      expect(
+        upstreamRequests
+            .singleWhere((uri) => uri.path == '/artist/album')
+            .queryParameters['id'],
+        '6452',
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '185701');
+    },
+  );
+
+  test(
+    'probes nearby versions and skips a principal entry with zero comments',
+    () async {
+      Map<String, Object?> edition(
+        int id,
+        int duration,
+        int popularity, {
+        String title = 'Viva La Vida',
+      }) => {
+        'id': id,
+        'name': title,
+        'ar': [
+          {'id': 89365, 'name': 'Coldplay'},
+        ],
+        'al': {'name': 'Viva La Vida or Death and All His Friends'},
+        'dt': duration,
+        'pop': popularity,
+        'cp': 7002,
+      };
+      searchTracks = [
+        edition(17177209, 242373, 100),
+        edition(3986017, 242373, 80),
+        edition(3985869, 242000, 100, title: 'Viva La Vida (Live)'),
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {17177209: 0, 3986017: 125883, 3985869: 500000};
+      final result = await service.primuse(
+        request({
+          'title': 'Viva la Vida',
+          'artist': 'Coldplay',
+          'album': 'Viva La Vida or Death and All His Friends',
+          'duration': '242',
+        }),
+      );
+      expect(jsonDecode(await result.readAsString())['total'], 125883);
+      final probes = upstreamRequests.where(
+        (uri) =>
+            uri.path == '/comment/new' &&
+            uri.queryParameters['pageSize'] == '1',
+      );
+      expect(
+        probes.map((uri) => uri.queryParameters['id']),
+        unorderedEquals(['17177209', '3986017']),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '3986017');
+    },
+  );
+
+  test(
+    'scores duration before popularity for two studio cuts of the same song',
+    () async {
+      searchTracks = [
+        track(
+          30064351,
+          'Immortals',
+          'Fall Out Boy',
+          album: 'Big Hero 6 (Original Score)',
+          durationMs: 195026,
+        ),
+        track(
+          30070918,
+          'Immortals',
+          'Fall Out Boy',
+          album: 'American Beauty / American Psycho',
+          durationMs: 189451,
+        ),
+      ];
+      commentTotals = {30064351: 39602, 30070918: 5266};
+      for (final (duration, id) in [('189', '30070918'), ('195', '30064351')]) {
+        upstreamRequests.clear();
+        await service.primuse(
+          request({
+            'title': 'Immortals',
+            'artist': 'Fall Out Boy',
+            'duration': duration,
+          }),
+        );
+        expect(
+          upstreamRequests
+              .where((uri) => uri.path == '/comment/new')
+              .single
+              .queryParameters['id'],
+          id,
+        );
+      }
     },
   );
 }
