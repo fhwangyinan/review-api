@@ -24,6 +24,8 @@ void main() {
   late List<Map<String, Object?>> catalogArtists;
   late List<Map<String, Object?>> artistAlbums;
   late List<Map<String, Object?>> artistTracks;
+  late Map<int, List<Map<String, Object?>>> artistTracksById;
+  late Map<int, int> artistStatuses;
   late List<Map<String, Object?>> artistSongTracks;
   late Map<int, List<Map<String, Object?>>> releaseTracks;
   late Map<int, Map<String, Object?>> releaseMetadata;
@@ -85,6 +87,8 @@ void main() {
     catalogArtists = [];
     artistAlbums = [];
     artistTracks = [];
+    artistTracksById = {};
+    artistStatuses = {};
     artistSongTracks = [];
     releaseTracks = {};
     releaseMetadata = {};
@@ -149,7 +153,14 @@ void main() {
       } else if (incoming.uri.path == '/artist/album') {
         response.write(jsonEncode({'code': 200, 'hotAlbums': artistAlbums}));
       } else if (incoming.uri.path == '/artists') {
-        response.write(jsonEncode({'code': 200, 'hotSongs': artistTracks}));
+        final id = int.parse(params['id']!);
+        response.statusCode = artistStatuses[id] ?? 200;
+        response.write(
+          jsonEncode({
+            'code': response.statusCode,
+            'hotSongs': artistTracksById[id] ?? artistTracks,
+          }),
+        );
       } else if (incoming.uri.path == '/artist/songs') {
         response.write(jsonEncode({'code': 200, 'songs': artistSongTracks}));
       } else if (incoming.uri.path == '/album') {
@@ -717,6 +728,347 @@ void main() {
       expect(upstreamRequests.last.queryParameters['id'], '962');
     },
   );
+
+  group('shared name handling', () {
+    for (final (input, actual, albumInput, albumActual) in [
+      ('ｂｌｕｅ　ｍｏｏｎ', 'Blue Moon', 'ＦＩＲＳＴ', 'First'),
+      ('サクラ', 'さくら', 'アルバム', 'あるばむ'),
+      ('sakura', 'サクラ', 'arubamu', 'アルバム'),
+      ('愛のメロディー', '爱のメロディー', '愛のアルバム', '爱のアルバム'),
+    ]) {
+      test('normalizes title and album $input', () async {
+        searchTracks = [
+          track(900, actual, 'Artist', album: albumActual, durationMs: 240120),
+        ];
+        final result = await service.primuse(
+          request({
+            'title': input,
+            'artist': 'ARTIST',
+            'album': albumInput,
+            'duration': '240.12',
+          }),
+        );
+        expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+        expect(upstreamRequests.last.queryParameters['id'], '900');
+      });
+    }
+
+    test('reads scalar translations on titles artists and albums', () async {
+      searchTracks = [
+        {
+          ...track(
+            901,
+            'Original Title',
+            'Original Artist',
+            durationMs: 240120,
+          ),
+          'trans': '歌曲译名',
+          'ar': [
+            {'id': 91, 'name': 'Original Artist', 'trans': '艺人译名'},
+          ],
+          'al': {'name': 'Original Album', 'trans': '专辑译名'},
+        },
+      ];
+      final result = await service.primuse(
+        request({
+          'title': '歌曲译名',
+          'artist': '艺人译名',
+          'album': '专辑译名',
+          'duration': '240.12',
+        }),
+      );
+      expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+      expect(upstreamRequests.last.queryParameters['id'], '901');
+      expect(
+        upstreamRequests.where((uri) => uri.queryParameters['type'] == '100'),
+        isEmpty,
+      );
+    });
+  });
+
+  group('artist alias identity', () {
+    const original = {
+      'id': 17313,
+      'name': '西野カナ',
+      'alias': ['Kana Nishino'],
+      'trans': '西野加奈',
+    };
+    const twin = {
+      'id': 122744165,
+      'name': 'Other Kana',
+      'alias': ['西野加奈'],
+    };
+    Map<String, Object?> song(
+      int id,
+      int artistId,
+      String name, {
+      String title = 'Story',
+      int milliseconds = 240120,
+    }) => {
+      ...track(id, title, name, durationMs: milliseconds),
+      'ar': [
+        {'id': artistId, 'name': name},
+      ],
+    };
+    Future<Response> lookup([Map<String, String> fields = const {}]) =>
+        service.primuse(
+          request({
+            'title': 'Story',
+            'artist': '西野加奈',
+            'duration': '240.12',
+            ...fields,
+          }),
+        );
+    Future<void> expectSong(Response response, int id) async {
+      expect(response.statusCode, 200);
+      expect(jsonDecode(await response.readAsString())['comments'], [comment]);
+      expect(upstreamRequests.last.queryParameters['id'], '$id');
+    }
+
+    setUp(() {
+      searchTracks = [];
+      catalogArtists = [original, twin];
+    });
+
+    test(
+      'checks translated names before accepting a literal homonym',
+      () async {
+        catalogArtists = [
+          {...twin, 'name': '西野加奈', 'musicSize': 5, 'albumSize': 4},
+          {...original, 'musicSize': 672, 'albumSize': 76},
+        ];
+        artistTracksById[17313] = [song(26432340, 17313, '西野カナ')];
+        artistTracksById[122744165] = [
+          song(999, 122744165, '西野加奈', title: 'Other'),
+        ];
+        await expectSong(await lookup(), 26432340);
+        expect(
+          upstreamRequests
+              .where((uri) => uri.path == '/artists')
+              .map((uri) => uri.queryParameters['id']),
+          ['17313'],
+        );
+      },
+    );
+
+    test('song evidence outweighs a much larger unrelated catalog', () async {
+      catalogArtists = [
+        original,
+        {...twin, 'musicSize': 10000, 'albumSize': 100},
+      ];
+      searchTracks = [song(26432340, 17313, '西野カナ')];
+      artistTracksById[17313] = searchTracks;
+      await expectSong(await lookup(), 26432340);
+      expect(
+        upstreamRequests
+            .where((uri) => uri.path == '/artists')
+            .map((uri) => uri.queryParameters['id']),
+        ['17313'],
+      );
+    });
+
+    test(
+      'recovers a romanized title with a translated artist and a literal homonym',
+      () async {
+        catalogArtists = [
+          {...original, 'musicSize': 672, 'albumSize': 76},
+          {...twin, 'name': '西野加奈', 'musicSize': 5, 'albumSize': 4},
+        ];
+        artistTracksById[17313] = [
+          song(34478601, 17313, '西野カナ', title: 'トリセツ', milliseconds: 259013),
+        ];
+        await expectSong(
+          await lookup({'title': 'torisetsu', 'duration': '259.013'}),
+          34478601,
+        );
+        expect(
+          upstreamRequests
+              .where((uri) => uri.path == '/artists')
+              .map((uri) => uri.queryParameters['id']),
+          ['17313'],
+        );
+      },
+    );
+
+    test(
+      'can confirm a unique title and artist ID when duration is absent',
+      () async {
+        artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+        artistTracksById[122744165] = [
+          song(2, 122744165, 'Other Kana', title: 'Other'),
+        ];
+        await expectSong(
+          await service.primuse(request({'title': 'Story', 'artist': '西野加奈'})),
+          1,
+        );
+      },
+    );
+
+    test(
+      'duration distinguishes candidates with the same song title',
+      () async {
+        searchTracks = [
+          song(1, 17313, '西野カナ'),
+          song(2, 122744165, 'Other Kana', milliseconds: 275000),
+        ];
+        artistTracksById[17313] = [searchTracks.first];
+        await expectSong(await lookup(), 1);
+      },
+    );
+
+    test(
+      'probes ambiguous names in parallel and reuses the selected hot songs',
+      () async {
+        artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+        artistTracksById[122744165] = [
+          song(2, 122744165, 'Other Kana', title: 'Other'),
+        ];
+        await expectSong(await lookup(), 1);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/artists'),
+          hasLength(2),
+        );
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/artist/songs'),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'does not choose between two supported artists by comment popularity',
+      () async {
+        artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+        artistTracksById[122744165] = [song(2, 122744165, 'Other Kana')];
+        commentTotals = {1: 1, 2: 999999};
+        final response = await lookup();
+        expect(jsonDecode(await response.readAsString()), noMatch);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/comment/new'),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'rejects conflicting search evidence without probing or popularity guesses',
+      () async {
+        searchTracks = [
+          song(1, 17313, '西野カナ'),
+          song(2, 122744165, 'Other Kana'),
+        ];
+        final response = await lookup();
+        expect(jsonDecode(await response.readAsString()), noMatch);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/artists'),
+          isEmpty,
+        );
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/comment/new'),
+          isEmpty,
+        );
+      },
+    );
+
+    for (final (label, title, milliseconds, artistId) in [
+      ('length alone', 'Different Song', 240120, 17313),
+      ('a different cut', 'Story', 275000, 17313),
+      ('a live version', 'Story (Live)', 240120, 17313),
+      ('foreign artist credits', 'Story', 240120, 999),
+    ]) {
+      test('does not infer an identity from $label', () async {
+        artistTracksById[17313] = [
+          song(1, artistId, '西野カナ', title: title, milliseconds: milliseconds),
+        ];
+        final response = await lookup();
+        expect(jsonDecode(await response.readAsString()), noMatch);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/comment/new'),
+          isEmpty,
+        );
+      });
+    }
+
+    test(
+      'an unavailable competing artist does not establish a unique identity',
+      () async {
+        artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+        artistStatuses[122744165] = 503;
+        final response = await lookup();
+        expect(response.statusCode, 502);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/comment/new'),
+          isEmpty,
+        );
+      },
+    );
+
+    test('caps ambiguous artist probing', () async {
+      catalogArtists = [
+        for (var i = 1; i <= 4; i++)
+          {
+            'id': i,
+            'name': 'Artist $i',
+            'alias': ['西野加奈'],
+          },
+      ];
+      final response = await lookup();
+      expect(jsonDecode(await response.readAsString()), noMatch);
+      expect(upstreamRequests.where((uri) => uri.path == '/artists'), isEmpty);
+    });
+
+    test(
+      'deduplicates identical artist IDs before considering ambiguity',
+      () async {
+        catalogArtists = [original, original];
+        artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+        await expectSong(await lookup(), 1);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/artists'),
+          hasLength(1),
+        );
+      },
+    );
+
+    test(
+      'caches candidate names but resolves each song independently',
+      () async {
+        searchTracks = [song(1, 17313, '西野カナ')];
+        artistTracksById[17313] = searchTracks;
+        await expectSong(await lookup(), 1);
+        searchTracks = [song(2, 122744165, 'Other Kana', title: 'Second Song')];
+        artistTracksById[122744165] = searchTracks;
+        await expectSong(await lookup({'title': 'Second Song'}), 2);
+        expect(
+          upstreamRequests.where((uri) => uri.queryParameters['type'] == '100'),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('does not cache empty artist search results', () async {
+      catalogArtists = [];
+      final missing = await lookup();
+      expect(jsonDecode(await missing.readAsString()), noMatch);
+      catalogArtists = [original];
+      artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+      await expectSong(await lookup(), 1);
+      expect(
+        upstreamRequests.where((uri) => uri.queryParameters['type'] == '100'),
+        hasLength(2),
+      );
+    });
+
+    test('does not invent an unlisted Chinese transliteration', () async {
+      catalogArtists = [
+        {'id': 17313, 'name': '西野カナ'},
+      ];
+      artistTracksById[17313] = [song(1, 17313, '西野カナ')];
+      final response = await lookup();
+      expect(jsonDecode(await response.readAsString()), noMatch);
+      expect(upstreamRequests.where((uri) => uri.path == '/artists'), isEmpty);
+    });
+  });
 
   test('recovers Dong Feng Po from the verified artist song catalog', () async {
     searchTracks = [

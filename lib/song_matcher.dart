@@ -85,9 +85,12 @@ class _Name {
     final keys = {direct: 3};
     if (_containsKana.hasMatch(kana)) {
       keys.putIfAbsent(_fold(_kana.toRomaji(kana)), () => 1);
-    } else if (_containsHangul.hasMatch(kana)) {
+    }
+    if (_containsHangul.hasMatch(kana)) {
       keys.putIfAbsent(_fold(hangulRomainze(kana)), () => 1);
-    } else if (ChineseHelper.containsChinese(kana)) {
+    }
+    // Mixed-script names need each applicable form, not just the first script.
+    if (ChineseHelper.containsChinese(kana)) {
       keys.putIfAbsent(
         _fold(ChineseHelper.convertToSimplifiedChinese(kana)),
         () => 2,
