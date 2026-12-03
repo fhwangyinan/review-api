@@ -20,8 +20,4 @@ jobs:
       - name: Build and smoke-test the Node.js container
         run: |
           docker build -t review-api:check .
-          docker run -d --name review-api-smoke -p 127.0.0.1::8383 review-api:check
-          trap 'docker rm -f review-api-smoke >/dev/null' EXIT
-          address=$(docker port review-api-smoke 8383/tcp)
-          status=$(curl -sS --retry 8 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' "http://$address/comments")
-          test "$status" = 400
+          bash scripts/smoke-container.sh review-api:check

@@ -77,11 +77,6 @@ jobs:
               jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
           done
           image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':latest$')
-          trap 'docker rm -f review-api-smoke >/dev/null 2>&1 || true' EXIT
           for architecture in amd64 arm64; do
-            docker run --platform "linux/$architecture" -d --name review-api-smoke -p 127.0.0.1::8383 "$image"
-            address=$(docker port review-api-smoke 8383/tcp)
-            status=$(curl -sS --retry 12 --retry-connrefused --retry-delay 1 -o /dev/null -w '%{http_code}' "http://$address/comments")
-            test "$status" = 400
-            docker rm -f review-api-smoke
+            bash scripts/smoke-container.sh "$image" "linux/$architecture"
           done
