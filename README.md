@@ -8,7 +8,7 @@
 docker compose up -d
 ```
 
-Compose 会启动评论服务和上游服务。评论接口地址为 `http://NAS_IP:8383/comments`，将 `NAS_IP` 换成实际的 NAS 地址。需要改端口时，在同目录的 `.env` 中设置 `REVIEW_API_PORT`。
+Compose 会在每次执行 `docker compose up -d` 时拉取两个服务的最新镜像，并用新镜像更新容器。评论接口地址为 `http://NAS_IP:8383/comments`，将 `NAS_IP` 换成实际的 NAS 地址。需要改端口时，在同目录的 `.env` 中设置 `REVIEW_API_PORT`。
 
 ## 查询评论
 

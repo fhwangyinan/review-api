@@ -41,7 +41,9 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: type=raw,value=${{ steps.version.outputs.value }}
+          tags: |
+            type=raw,value=${{ steps.version.outputs.value }}
+            type=raw,value=latest
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       - uses: docker/build-push-action@v7
@@ -58,9 +60,11 @@ jobs:
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          image=$(printf '%s\n' "$IMAGE_TAGS" | head -n 1)
-          docker buildx imagetools inspect "$image" --raw |
-            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
+          for image in $IMAGE_TAGS; do
+            docker buildx imagetools inspect "$image" --raw |
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
+          done
+          image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':latest$')
           docker run -d --name review-api-smoke -p 127.0.0.1::8383 "$image"
           trap 'docker rm -f review-api-smoke >/dev/null' EXIT
           address=$(docker port review-api-smoke 8383/tcp)

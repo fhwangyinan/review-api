@@ -1,6 +1,7 @@
 services:
   review-api:
-    image: ghcr.io/fhwangyinan/review-api:1.1.0
+    image: ghcr.io/fhwangyinan/review-api:latest
+    pull_policy: always
     restart: unless-stopped
     depends_on:
       - api-enhanced
@@ -12,5 +13,6 @@ services:
       API_PASSWORD: "${REVIEW_API_PASSWORD:-}"
 
   api-enhanced:
-    image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:4.41.1
+    image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest
+    pull_policy: always
     restart: unless-stopped
