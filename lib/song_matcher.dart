@@ -165,10 +165,27 @@ final _year = RegExp(r'\b(?:19|20)\d{2}\b');
 final _guestCredit = RegExp(
   r'\s*(?:\((?:feat\.?|ft\.?|featuring)\s+[^()]+\)|\[(?:feat\.?|ft\.?|featuring)\s+[^\[\]]+\])\s*$',
 );
-final _artistSeparators = RegExp(
-  r'[/,，;；、]|\s+(?:&|feat\.?|ft\.?|featuring)\s+',
+final _explicitArtistSeparators = RegExp(
+  r'[;、|•●∙‧▪×\r\n]|\s+(?:feat\.?|ft\.?|featuring|with|vs\.?)\s+',
   caseSensitive: false,
 );
+final _artistSeparators = RegExp(
+  '${_explicitArtistSeparators.pattern}|'
+  r'[/,]|\s+(?:[&+·・]|and|x)\s+',
+  caseSensitive: false,
+);
+
+List<List<String>> _splitArtists(String value, RegExp separators) => value
+    .split(separators)
+    .map((part) => _artistNames(part).toList())
+    .where((names) => names.isNotEmpty)
+    .toList();
+
+Iterable<String> _artistCreditForms(String name) sync* {
+  yield name;
+  yield unicode.nfkc(name).replaceAll(_artistSeparators, ' ').trim();
+}
+
 final _editionNames = <_Version, RegExp>{
   _Version.live: RegExp(r'^(?:live\b|[0-9]{4}\s+live\b|现场|演唱会|ライブ|라이브)'),
   _Version.remix: RegExp(r'\b(?:remix|mix)\b|混音|リミックス|리믹스'),
@@ -256,18 +273,23 @@ typedef _Match = ({List<_Candidate> candidates, bool confident});
 class _Matcher {
   _Matcher(this.query)
     : searchTitle = _searchTitle(query),
-      _album = _Name(_albumText(query.album)),
-      _artistParts = query.artist
-          .split(_artistSeparators)
-          .map((part) => _artistNames(part).toList())
-          .where((names) => names.isNotEmpty)
-          .toList();
+      _album = _Name(_albumText(query.album));
 
   final SongQuery query;
   final String searchTitle;
   late final _Title _title = _Title(searchTitle);
   final _Name _album;
-  final List<List<String>> _artistParts;
+  late final _artistCredit = unicode.nfkc(query.artist).trim();
+  late final _explicitArtists = _splitArtists(
+    _artistCredit,
+    _explicitArtistSeparators,
+  );
+  late final _artistParts = _explicitArtists.length > 1
+      ? _explicitArtists
+      : _splitArtists(_artistCredit, _artistSeparators);
+  late final _literalArtists = _artistNames(
+    _artistCredit,
+  ).expand(_artistCreditForms).map(_Name.new).toList();
   final _searchRanks = <int, int>{};
   int? resolvedArtist;
   void noteSearch(List<_Track> tracks) {
@@ -316,6 +338,13 @@ class _Matcher {
       _artistParts.firstOrNull?.skip(1).firstOrNull ??
       _artistParts.firstOrNull?.first ??
       '';
+  String get catalogArtist =>
+      _artistParts.length > 1 && _explicitArtists.length < 2
+      ? _artistCredit
+      : leadArtist;
+  String? get creditSearchKeywords => _artistParts.length > 1
+      ? '$searchTitle ${_artistParts.map((names) => names.first).join(' ')}'
+      : null;
   late final _Version? _version = _title.version ?? _albumVersion(query.album);
   late final _Name? _locationHint =
       _title.liveLocation ?? _location(unicode.nfkc(query.album).toLowerCase());
@@ -401,6 +430,13 @@ class _Matcher {
     if (lead != null && track.hasArtistIds && !track.artistIds.contains(lead)) {
       return 0;
     }
+    // Resolve the entire official artist name before interpreting punctuation
+    // as a collaboration (for example AC/DC or a group name containing &).
+    final whole = _literalArtists.fold(
+      0,
+      (strength, name) => math.max(strength, name.bestMatch(credits)),
+    );
+    if (whole > 0) return _nameSimilarity(whole);
     final scores = _artistParts
         .map(
           (names) => names
@@ -413,7 +449,11 @@ class _Matcher {
         : scores.first;
     if (primary == 0) return 0;
     final missingGuests = scores.skip(1).where((score) => score < .85).length;
-    return primary * (missingGuests == 0 ? 1 : .92);
+    if (missingGuests == 0) return primary;
+    if (_explicitArtists.length < 2 && missingGuests == scores.length - 1) {
+      return 0;
+    }
+    return primary * .92;
   }
 
   double? _durationDifference(_Track track) {

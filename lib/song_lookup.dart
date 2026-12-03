@@ -141,6 +141,7 @@ class SongLookup {
       _alternateKeywords(keywords),
       if (matcher.leadArtist.isNotEmpty)
         '${matcher.searchTitle} ${matcher.leadArtist}',
+      ?matcher.creditSearchKeywords,
       if (radioSearch) matcher.radioKeywords,
     };
     final cloudResults = await Future.wait([
@@ -171,8 +172,8 @@ class SongLookup {
     Future<({List<_Track> tracks, bool incomplete, int? artistId})>? catalog;
     if (aliasIds.isEmpty &&
         !matcher.hasPlausibleIdentity(tracks.values) &&
-        matcher.leadArtist.isNotEmpty) {
-      catalog = _catalog(query, matcher.leadArtist, elapsed);
+        matcher.catalogArtist.isNotEmpty) {
+      catalog = _catalog(query, matcher.catalogArtist, elapsed);
     }
 
     final ranked = [
@@ -202,9 +203,10 @@ class SongLookup {
       }
     }
 
-    if (catalog != null || (match == null && matcher.leadArtist.isNotEmpty)) {
+    if (catalog != null ||
+        (match == null && matcher.catalogArtist.isNotEmpty)) {
       final recovered =
-          await (catalog ?? _catalog(query, matcher.leadArtist, elapsed));
+          await (catalog ?? _catalog(query, matcher.catalogArtist, elapsed));
       for (final track in recovered.tracks) {
         tracks.update(
           track.id,
@@ -492,7 +494,10 @@ class _Track {
   final bool hasArtistIds;
   late final titleInfo = titles.map(_Title.new).toList();
   late final albumInfo = _Title(albums.firstOrNull ?? '');
-  late final artistNames = artists.expand(_artistNames).toSet();
+  late final artistNames = artists
+      .expand(_artistNames)
+      .expand(_artistCreditForms)
+      .toSet();
 
   factory _Track.fromApi(
     int id,

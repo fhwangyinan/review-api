@@ -794,6 +794,83 @@ void main() {
   );
 
   test(
+    'matches collaboration credits written with display separators',
+    () async {
+      searchTracks = [
+        track(
+          1894219336,
+          'Good Time',
+          'Fox Stevenson',
+          album: 'Good Time',
+          durationMs: 203534,
+        ),
+        {
+          ...track(
+            17706562,
+            'Good Time',
+            'Owl City',
+            album: 'Good Time',
+            durationMs: 205933,
+          ),
+          'ar': [
+            {'id': 40859, 'name': 'Owl City'},
+            {'id': 50934, 'name': 'Carly Rae Jepsen'},
+          ],
+          'cp': 7001,
+        },
+      ];
+      commentTotals = {1894219336: 300000, 17706562: 79949};
+      for (final artist in [
+        'Owl City • Carly Rae Jepsen',
+        'Carly Rae Jepsen×Owl City',
+        'Owl City ＆ Carly Rae Jepsen',
+        'Owl City　feat.　Carly Rae Jepsen',
+      ]) {
+        final result = await service.primuse(
+          request({
+            'title': 'Good Time',
+            'artist': artist,
+            'album': 'Good Time',
+            'duration': '205',
+          }),
+        );
+        expect(
+          jsonDecode(await result.readAsString())['total'],
+          79949,
+          reason: artist,
+        );
+        expect(upstreamRequests.last.queryParameters['id'], '17706562');
+      }
+    },
+  );
+
+  test(
+    'keeps literal artist names with separators and rejects a matching fragment',
+    () async {
+      searchTracks = [
+        track(60, 'Thunder', 'AC', durationMs: 200000),
+        track(61, 'Thunder', 'AC/DC', durationMs: 200000),
+        track(62, 'Thunder', 'Tyler', durationMs: 200000),
+        track(63, 'Thunder', 'Tyler, The Creator', durationMs: 200000),
+      ];
+      for (final (artist, id) in [
+        ('AC/DC', '61'),
+        ('Tyler, The Creator', '63'),
+      ]) {
+        await service.primuse(
+          request({'title': 'Thunder', 'artist': artist, 'duration': '200'}),
+        );
+        expect(upstreamRequests.last.queryParameters['id'], id);
+      }
+      searchTracks.removeWhere((song) => song['id'] == 61);
+      final fragment = await service.primuse(
+        request({'title': 'Thunder', 'artist': 'AC/DC', 'duration': '201'}),
+      );
+      expect(jsonDecode(await fragment.readAsString()), noMatch);
+    },
+  );
+
+  test(
     'allows an official single to omit an additional credited guest',
     () async {
       searchTracks = [
