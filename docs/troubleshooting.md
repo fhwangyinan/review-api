@@ -1,6 +1,6 @@
 # 排错指南
 
-[返回 README](../README.md) · [接口](api.md) · [配置](configuration.md)
+[文档导航](README.md) · [接口](api.md) · [配置](configuration.md)
 
 ## 先确认服务入口
 
@@ -10,6 +10,8 @@ curl -i http://localhost:8383/comments
 
 地址换成自己的服务。未开启鉴权时 `400` / `title is required` 是正常结果；开启后无令牌是 `403` / `missing token`。这只是验证入口，不会查上游。连接被拒绝、TLS 失败、HTML 页面、代理 404 等应先排查端口、容器启动、域名和路由。Workers 未配置 `WYY_API_BASE_URL` 时会返回 HTTP `500` 和缺少上游的提示，先补齐运行时变量。
 
+分平台操作入口见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。
+
 Docker 日志：`docker compose logs --tail=100 review-api api-enhanced`。Workers 查看控制台运行日志和构建日志；Node.js 查看启动进程的标准输出。
 
 ## 请求成功但没有评论
@@ -17,7 +19,7 @@ Docker 日志：`docker compose logs --tail=100 review-api api-enhanced`。Worke
 检查原始响应与 `comments`，旧接口则检查 `body`，不要只看客户端提示。`200` 空数组可能来自未找到可信歌曲，也可能是选中的来源确实无可用评论。
 
 1. 先确认客户端调用的是 `/comments`，参数为 `title`、`artist`、可选 `album` 和 `duration`。根路径 `/` 用的是另一套旧参数和匹配方式。
-2. 检查完整请求中的时长。4 分 01 秒是 `241`；上游 `/search` 日志没有 `duration` 很正常，因为它由评论服务本地评分使用，不作为网易云搜索参数发送。
+2. 检查完整请求中的时长。4 分 01 秒是 `241`；上游 `/search` 日志没有 `duration` 很正常，因为它由评论服务本地评分使用，不作为上游搜索参数发送。
 3. 核对艺人、版本和时长是否可靠，专辑不确定时省略后对比。相同歌名并不代表同一录音，翻唱、现场、混音不应借用原版评论。
 4. 在上游确认是否存在实际歌曲与评论，区分仅有翻唱、搜索目录条目缺失、地区/账号限制等情况。需要非标准译名时补充 [自定义别名](configuration.md#自定义别名)。
 5. 用 curl 直接调用服务，排除客户端缓存、URL 转义和响应格式不兼容。
@@ -46,7 +48,7 @@ curl -G 'http://你的上游地址:3000/search' \
   --data-urlencode 'limit=1'
 ```
 
-应是 api-enhanced 的 JSON 响应，歌曲列表位于对应搜索结果结构中。单独返回一个评论数组的服务不能充当完整的搜索/目录/评论上游。评论服务只访问配置的 api-enhanced；上游连接网易云的网络、协议或登录问题，应在 api-enhanced 一侧检查。
+应是 api-enhanced 的 JSON 响应，歌曲列表位于对应搜索结果结构中。单独返回一个评论数组的服务不能充当完整的搜索/目录/评论上游。评论服务只访问配置的 api-enhanced；上游访问数据源的网络、协议或登录问题，应在 api-enhanced 一侧检查。
 
 ## HTTP 504 或 Workers 资源超限
 

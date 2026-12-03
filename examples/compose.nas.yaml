@@ -1,0 +1,20 @@
+# Paste into a NAS Compose editor. Values are explicit; no .env file is needed.
+services:
+  review-api:
+    image: ghcr.io/fhwangyinan/review-api:latest
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      - api-enhanced
+    ports:
+      - "8383:8383"
+    environment:
+      WYY_API_BASE_URL: http://api-enhanced:3000
+      API_USERNAME: ""
+      API_PASSWORD: ""
+      REVIEW_API_MAP_EMOJI: "true"
+
+  api-enhanced:
+    image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest
+    pull_policy: always
+    restart: unless-stopped

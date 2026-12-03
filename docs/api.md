@@ -1,6 +1,6 @@
 # HTTP 接口
 
-[返回 README](../README.md) · [配置](configuration.md) · [排错](troubleshooting.md)
+[文档导航](README.md) · [配置](configuration.md) · [排错](troubleshooting.md)
 
 以下以 `http://localhost:8383` 为例。Workers、反向代理、自定义域名使用相同路径与参数。歌曲、艺人、专辑等查询值需要 URL 编码；curl 使用 `--data-urlencode`，JavaScript 使用 `URLSearchParams`，不要直接拼接包含 `&`、`+` 或非 ASCII 字符的文本。
 

@@ -1,8 +1,8 @@
 # Node.js 与模块用法
 
-[返回 README](../README.md) · [接口](api.md) · [配置](configuration.md)
+[文档导航](README.md) · [接口](api.md) · [配置](configuration.md)
 
-需要 Node.js 22 或更新版本。以下命令在仓库根目录运行，不需要 Dart 或 Cloudflare 账户。需要先部署 api-enhanced，可使用 Docker 或上游支持的其他运行方式。
+需要 Node.js 22 或更新版本，并已准备独立的上游 API。上游部署入口见 [上游指南](upstream.md)。以下命令在源码仓库根目录运行；日常部署也可直接使用 [Docker](docker.md)。
 
 ## 运行 HTTP 服务
 

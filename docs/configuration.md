@@ -1,6 +1,6 @@
-# 配置与匹配说明
+# 配置参考
 
-[返回 README](../README.md) · [Docker](docker.md) · [Workers](workers.md) · [Node.js](node.md)
+[文档导航](README.md) · [Docker](docker.md) · [Workers](workers.md) · [Node.js](node.md)
 
 ## 运行时变量
 
@@ -23,7 +23,7 @@
 
 | 环境           | 方法                                             | 示例                                        |
 | -------------- | ------------------------------------------------ | ------------------------------------------- |
-| Workers 生产   | 控制台 Variables and Secrets；或 Wrangler Secret | [Workers 教程](workers.md#运行时配置)       |
+| Workers 生产   | 控制台 Variables and Secrets；或 Wrangler Secret | [Workers 教程](workers.md#3-填写运行时变量) |
 | Workers 本地   | 仓库根目录 `.dev.vars`                           | [示例](../examples/worker.dev.vars.example) |
 | Docker Compose | YAML 的 `environment`，可从同目录 `.env` 插值    | [示例](../examples/compose.env.example)     |
 | Node.js        | 进程环境；或 `node --env-file=.env dist/node.js` | [示例](../examples/node.env.example)        |
@@ -60,15 +60,15 @@ wyy_api_base_url=http://127.0.0.1:3000
 }
 ```
 
-示例 ID 只是格式占位，必须替换成实际的网易云歌曲 ID。ID 应为正整数；三个字段均可省略，提供时必须是字符串数组，空名称会被忽略。每个条目的别名绑定这首歌曲，不是对所有艺人的全局同义词替换。
+示例 ID 只是格式占位，必须替换成实际的上游歌曲 ID。ID 应为正整数；三个字段均可省略，提供时必须是字符串数组，空名称会被忽略。每个条目的别名绑定这首歌曲，不是对所有艺人的全局同义词替换。
 
 Workers 将整个 JSON 文本填入 `SONG_ALIASES_JSON`。Node.js 可选择 JSON 变量或 `SONG_ALIASES_FILE`；Docker 挂载文件方式见 [Docker 文档](docker.md#自定义别名和配置文件)。Node.js 修改后重启，Workers 修改变量后保存/部署。
 
-别名用于补充本地与上游的名称差异，不会凭空产生上游不存在的歌曲或评论。加入 ID 前，先在网易云核对歌曲、艺人和版本，避免把翻唱或现场条目当作原版别名。
+别名用于补充本地与上游的名称差异，不会凭空产生上游不存在的歌曲或评论。加入 ID 前，先在上游核对歌曲、艺人和版本，避免把翻唱或现场条目当作原版别名。
 
 ## 表情映射
 
-默认将已知的 `[大笑]` 等网易云文字标签替换为 Unicode emoji；未知标签保留原文。映射用于现代接口的评论和引用回复，旧接口的评论正文也会处理。只是显示转换，不增加表情图片，也不保证不同系统显示完全一致。
+默认将已知的 `[大笑]` 等文字表情标签替换为 Unicode emoji；未知标签保留原文。映射用于现代接口的评论和引用回复，旧接口的评论正文也会处理。只是显示转换，不增加表情图片，也不保证不同系统显示完全一致。
 
 常见同义标签、多多 / 西西 / 云系列及网络用语均使用同一张映射表；不同标签可以对应相同 emoji，已支持的标签保持原有结果。
 

@@ -1,0 +1,73 @@
+# NAS 部署准备与通用设置
+
+[项目首页](../../README.md) · [文档导航](../README.md) · [群晖](synology.md) · [飞牛](fnos.md) · [绿联](ugreen.md)
+
+使用 NAS 自带的 Docker / 容器应用创建一个 Compose 项目，同时运行评论服务和配套上游。以下说明适用于支持项目编排的系统，具体操作见对应平台教程。
+
+## 部署前准备
+
+1. 安装并启动 NAS 的 Docker 或 Container Manager 应用。
+2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能从 `ghcr.io` 下载两个服务的镜像。
+3. 在文件管理中创建 `docker/review-api` 等项目目录，保存编排文件及自己的配置。这里是目录示例，存储池与共享文件夹名称按实际环境选择。
+4. 确认 NAS 的 `8383` 端口可用；被占用时按下文改端口。
+
+服务不需要数据库或媒体库挂载，默认只保存项目配置即可；内存缓存会在重建后重新建立。
+
+## 选择配置模板
+
+图形界面推荐使用 [compose.nas.yaml](../../examples/compose.nas.yaml)，将其上传或完整粘贴到项目编辑器中。模板使用明确的配置值，不要求额外导入 `.env`。
+
+若平台要求文件名为 `docker-compose.yml`，保存时改成该名称即可，文件内容不变。通过 SSH 部署可直接使用主目录的 [compose.yaml](../../compose.yaml) 和 [通用 Docker 教程](../docker.md)。两份模板选择一份即可。
+
+项目内应有两个服务：
+
+| 服务           | 作用               | 网络                          |
+| -------------- | ------------------ | ----------------------------- |
+| `review-api`   | 评论匹配与对外接口 | 映射 `NAS:8383 → 容器:8383`   |
+| `api-enhanced` | 配套上游 API       | 仅供项目内部访问，端口 `3000` |
+
+保留 `WYY_API_BASE_URL: http://api-enhanced:3000`，由 Compose 建立内部网络。无需切换为 host 网络，也不需要额外映射上游端口。
+
+## 修改端口与开关
+
+在图形编辑器内直接修改显式模板：
+
+| 需要调整     | 修改位置                                      | 示例                       |
+| ------------ | --------------------------------------------- | -------------------------- |
+| NAS 对外端口 | `review-api.ports` 左侧                       | `"18383:8383"`             |
+| 关闭表情映射 | `review-api.environment.REVIEW_API_MAP_EMOJI` | `"false"`                  |
+| 设置访问令牌 | `API_USERNAME`、`API_PASSWORD`                | 填自己的值，保持字符串引号 |
+| 固定镜像版本 | `review-api.image` 标签                       | 将 `latest` 换成已发布版本 |
+
+改端口后同步修改客户端地址；不要改容器内 `8383` 或上游内部 `3000`。修改环境变量后要由项目配置重新部署，单纯重启容器不会注入新配置。
+
+## 鉴权
+
+用户名、密码都为空时不启用鉴权；任一非空时需生成访问令牌，使用方法见 [接口文档](../api.md#鉴权)。它不是浏览器登录页或 HTTP Basic。
+
+NAS 没有安装 Node.js 时，可在 `review-api` 容器的终端中执行以下命令，使用容器内已经生效的环境变量计算：
+
+```bash
+node --input-type=module -e 'import {createHash} from "node:crypto"; console.log(createHash("sha256").update((process.env.API_USERNAME??"")+(process.env.API_PASSWORD??"")+process.env.WYY_API_BASE_URL.trim()).digest("hex"))'
+```
+
+此命令适用于上述 Compose 模板。令牌需要提供给客户端；开启鉴权后，直接打开不带令牌的 `/comments` 会返回 `403`。
+
+## 验证部署
+
+从局域网电脑访问 `http://NAS的IP:8383/comments`。未开启鉴权且缺少参数时，预期是 `400` 和 `title is required`，不是网页管理界面。然后按 [接口示例](../api.md#请求第一页) 查询真实歌曲，确认上游与匹配也能正常工作。
+
+日志中 `Server listening on port 8383` 表示评论服务开始监听，两个容器都应保持运行。`depends_on` 不等待上游完成启动，刚部署的短暂失败可稍后重试。
+
+## 更新与保留配置
+
+在原项目内拉取新镜像，并按原 YAML 重新创建容器；不是只点击“重启”。平台按钮不同，以其项目管理说明为准。需要确定执行结果时，可在已启用 SSH 的环境进入项目真实目录执行：
+
+```bash
+docker compose -f docker-compose.yml pull
+docker compose -f docker-compose.yml up -d
+```
+
+文件实际叫 `compose.yaml` 时对应替换。若系统仅提供 `docker-compose` 命令，可使用该命令的等效操作；先确认其支持当前 YAML。使用原目录和原项目名，避免意外创建第二套项目。可先用 `docker compose ls` 查看实际项目名和配置文件位置；若项目名不同于当前目录名，命令需加 `-p 实际项目名`。
+
+可选别名文件的挂载和读取权限见 [Docker 配置文件说明](../docker.md#自定义别名和配置文件)，其他问题见 [排错指南](../troubleshooting.md)。

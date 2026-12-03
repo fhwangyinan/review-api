@@ -1,61 +1,94 @@
 # Docker 部署
 
-[返回 README](../README.md) · [接口](api.md) · [配置](configuration.md) · [排错](troubleshooting.md)
+[文档导航](README.md) · [NAS 教程](nas/README.md) · [配置](configuration.md) · [排错](troubleshooting.md)
 
-需要 Docker Engine 和 Docker Compose 插件（命令为 `docker compose`）。Linux 服务器、NAS、Docker Desktop 均可使用，镜像支持 `linux/amd64`、`linux/arm64`。
+推荐使用 Docker Compose 统一管理评论服务与配套上游。支持 Linux 服务器、Docker Desktop，以及提供 Docker 的 NAS；镜像提供 `linux/amd64`、`linux/arm64`。
 
-## 同时部署评论服务和 api-enhanced
+NAS 图形界面操作分别见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。本页使用命令行，需先安装并启动 Docker Engine 与 Compose；可通过 `docker version` 和 `docker compose version` 检查。安装方法见 [Docker 官方文档](https://docs.docker.com/engine/install/)。
 
-使用 [compose.yaml](../compose.yaml)：
+## 创建部署目录
+
+新建一个固定目录保存配置，例如：
 
 ```bash
+mkdir -p review-api
+cd review-api
+```
+
+将仓库的 [compose.yaml](../compose.yaml) 保存到当前目录。不需要下载源码，也不需要安装 Node.js。要使用文件下载命令，可执行：
+
+```bash
+curl -fL https://raw.githubusercontent.com/fhwangyinan/review-api/main/compose.yaml -o compose.yaml
+```
+
+希望先检查内容时，可以在浏览器打开文件再保存。后续命令均在这个部署目录执行。
+
+## 启动并验证
+
+```bash
+docker compose config --quiet
 docker compose up -d
+docker compose ps
 docker compose logs --tail=100 review-api api-enhanced
 ```
 
-包含 `review-api` 和 `api-enhanced`。评论服务通过内部网络请求 `http://api-enhanced:3000`；宿主机只暴露 `8383`，无需对外开放上游端口。部署目录不必包含源码，保留 Compose 文件和可选的 `.env` 即可。
+`config --quiet` 检查编排和变量替换，`up -d` 拉取镜像并后台运行。项目包含：
 
-`depends_on` 只控制启动顺序，不保证上游已经就绪；刚启动的短暂失败可稍后重试。api-enhanced 的协议兼容、登录与 Cookie 配置见 [上游项目文档](https://github.com/neteasecloudmusicapienhanced/api-enhanced)，评论服务不接管这些职责。
+| 服务           | 作用                     | 访问范围                               |
+| -------------- | ------------------------ | -------------------------------------- |
+| `review-api`   | 评论匹配、分页和格式输出 | 宿主机 `8383` 端口                     |
+| `api-enhanced` | 配套上游 API             | 仅项目内部，`http://api-enhanced:3000` |
 
-## 使用已有 api-enhanced
+Compose 自动建立内部网络；默认不需要额外开放上游端口，也不需要媒体目录、数据库或可写数据卷。`depends_on` 只控制启动顺序，上游刚启动时的短暂失败可稍后重试。
 
-已有 api-enhanced 时，只部署评论容器并设置 `WYY_API_BASE_URL`。例如同一 Docker 网络中：
+验证入口：
 
 ```bash
-docker run -d --name review-api --restart unless-stopped \
-  --network music-network -p 8383:8383 \
-  -e WYY_API_BASE_URL=http://existing-api:3000 \
-  ghcr.io/fhwangyinan/review-api:latest
+curl -i http://localhost:8383/comments
 ```
 
-`music-network` 和 `existing-api` 需替换为已存在的网络、服务名。容器里的 `localhost` 指向自身，不能用它连接另一个容器。上游地址填根地址，不要在末尾加 `/search` 或 `/comments`。
+未开启鉴权时应返回 HTTP `400` 和 `title is required`。开启鉴权且无令牌时返回 `403`。这只确认评论服务已启动，不会查询上游。实际查询见 [请求示例](api.md#请求第一页)；其他电脑使用宿主机 IP，不能用自己的 `localhost`。
 
 ## 端口、鉴权和表情
 
-将 [环境变量示例](../examples/compose.env.example) 复制为 Compose 文件旁的 `.env`：
+将 [环境变量示例](../examples/compose.env.example) 复制为当前目录的 `.env`，按需填写：
 
 ```dotenv
 REVIEW_API_PORT=8383
-REVIEW_API_USERNAME=friend
-REVIEW_API_PASSWORD=replace-with-your-password
+REVIEW_API_USERNAME=
+REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
 ```
 
-`REVIEW_API_PORT` 是宿主机端口，容器内继续使用 `8383`。在 `.env` 修改 `API_USERNAME` 不会替代上面的 `REVIEW_API_USERNAME`：Compose 只转发 YAML 已声明的变量。修改后执行原来的 `up -d` 命令重建容器。
+| 设置                         | 效果                                      |
+| ---------------------------- | ----------------------------------------- |
+| `REVIEW_API_PORT=18383`      | 宿主机端口改为 `18383`，容器内仍是 `8383` |
+| 用户名、密码都为空           | 不启用访问令牌                            |
+| 任一鉴权字段非空             | 客户端必须携带计算后的令牌                |
+| `REVIEW_API_MAP_EMOJI=false` | 关闭默认开启的文字表情映射                |
 
-设定任一鉴权字段后都需要令牌；不是 HTTP Basic。计算方式见 [鉴权](api.md#鉴权)。同一部署的端口变化不改变令牌，切换上游地址会改变令牌。
+`.env` 中的 `REVIEW_API_USERNAME` 会通过 YAML 转为容器里的 `API_USERNAME`，其他字段同理；不要混淆 Compose 输入名与进程环境名。修改后执行 `docker compose up -d`，仅 `restart` 不会更新已有容器的环境变量。
 
-`.env` 中新增变量不会自动传给容器。例如需要稳定的分页密钥，应在已有 `environment` 中追加：
+默认双服务部署的令牌计算使用 `http://api-enhanced:3000` 作为上游标识，不使用对外域名。令牌计算和请求方式见 [鉴权说明](api.md#鉴权)。NAS 不方便安装 Node.js 时，见 [在容器内计算令牌](nas/README.md#鉴权)。
 
-```yaml
-CURSOR_SECRET: "${CURSOR_SECRET:?Set a nonempty CURSOR_SECRET}"
+## 使用已有上游
+
+已有可访问的配套上游时，可以只运行评论容器：
+
+```bash
+docker run -d --name review-api --restart unless-stopped \
+  -p 8383:8383 \
+  -e WYY_API_BASE_URL=https://api.example.com \
+  ghcr.io/fhwangyinan/review-api:latest
 ```
 
-然后在 `.env` 设置非空的随机密钥。密钥生成示例：`openssl rand -hex 32`。更多变量见 [配置参考](configuration.md)。
+将示例域名替换为上游的实际根地址。同一 Docker 网络中也可使用现有上游的服务名与容器端口；先确保评论容器已加入该网络。容器里的 `localhost` 指向自身，不能用它连接另一个容器。
+
+若使用 Compose，应移除本项目内不再需要的上游服务与 `depends_on`，将 `WYY_API_BASE_URL` 改成现有上游地址。接口兼容范围和上游部署链接见 [上游 API 指南](upstream.md)。登录、会话和代理由上游管理。
 
 ## 自定义别名和配置文件
 
-把 [别名示例](../examples/song-aliases.example.json) 复制为 `song-aliases.json`，将示例 ID 换成实际网易云歌曲 ID。在现有服务上合并：
+复制 [别名示例](../examples/song-aliases.example.json) 为 `song-aliases.json`，将占位 ID 替换为实际的上游歌曲 ID。在原 `review-api` 服务的现有字段中合并：
 
 ```yaml
 environment:
@@ -64,48 +97,56 @@ volumes:
   - ./song-aliases.json:/app/song-aliases.json:ro
 ```
 
-这里的 `environment` 只是新增字段示意，保留原有其他环境变量。容器以 UID/GID `1000:1000` 运行，挂载文件需允许该用户读取。文件只读即可，不需要挂载可写数据目录。容器内可选配置路径是 `/app/config.conf`，格式见 [配置文件示例](../examples/config.conf.example)。修改别名或配置文件后重启容器。
+这里只展示新增字段，保留原有环境变量。先创建文件，再挂载；相对路径以 Compose 项目目录为准。容器以 UID/GID `1000:1000` 运行，文件需允许该用户读取，使用只读挂载即可。
 
-## 更新、固定版本和回退
+可选配置路径为 `/app/config.conf`，格式见 [配置文件示例](../examples/config.conf.example)。环境变量优先于文件，包括显式空值；默认模板已设置空鉴权变量，若想让文件里的对应值生效，需要先移除对应环境变量。别名、配置文件改动后重启容器。
+
+需要显式设置稳定的分页密钥时，在现有 `environment` 中追加：
+
+```yaml
+CURSOR_SECRET: "${CURSOR_SECRET:?Set a nonempty CURSOR_SECRET}"
+```
+
+并在 `.env` 设置非空随机值。多个实例使用相同密钥，修改后客户端重新请求第一页。完整配置与优先级见 [配置参考](configuration.md)。
+
+## 更新与回退
+
+只更新评论服务（上游已运行）：
+
+```bash
+docker compose pull review-api
+docker compose up -d --no-deps review-api
+```
+
+更新两个服务：
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-两服务的 `latest` 都会检查更新；`pull_policy: always` 在启动命令执行时生效，**不会定时替换运行中的容器**。若使用已有上游，只更新自己部署的评论容器。
+`latest` 随正式版本发布更新；`pull_policy: always` 在启动命令执行时检查，不会定时替换运行中的容器。
 
-需要固定版本或回退时，把 YAML 中的镜像标签改为已经发布的版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.2`，再拉取和重建。标签没有 `v`；GitHub Release 的标签有 `v`。不要用尚未发布的版本号。
+固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.2`，再拉取与重建。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
 
-停止服务用同一 Compose 文件执行 `down`。服务不依赖数据库或持久化卷，更新不会迁移用户数据；内存匹配缓存会重新建立。分页签名配置变化后，客户端应重新请求第一页。
+停止但保留容器用 `docker compose stop`；恢复用 `docker compose start`。移除项目容器与网络用 `docker compose down`，配置文件仍需自行保留。后续应继续在同一目录与项目名下部署。
 
 ## 镜像体积与本地构建
 
-体积有三种口径：仓库的压缩层大小、Docker 解压后的镜像大小、所有服务与缓存占用的磁盘空间。它们不能直接比较。双服务总占用还包括 api-enhanced，精简评论服务不会改变另一个镜像的体积。
+压缩下载大小、解压后的镜像大小、所有服务与构建缓存的磁盘占用是不同口径。评论镜像采用单文件应用包和精简的 Alpine / Node.js 运行环境，压缩层约 `54 MB`，实际大小随架构和基础镜像更新变化；这不包含另一个上游镜像。
 
-本仓库 Dockerfile 在构建阶段使用 Node.js 和 esbuild，将应用及运行依赖打包成单文件；运行阶段使用 Alpine，仅复制官方 Node 可执行文件，安装必要 C++/atomic 库和 CA 证书。运行镜像不包含 npm、Yarn、TypeScript 编译器、开发依赖、源码映射或测试文件。繁简转换数据、日文转写和 HTTPS 能力继续保留。
+运行镜像保留必要系统库、证书和名称转换数据，不包含 npm、Yarn、编译器、测试或源码映射。CI 的 **Validate TypeScript and Workers** 摘要会记录两种架构的压缩层总大小。
 
-v1.4.1 使用精简后的运行镜像。以下为相同口径的压缩层大小对比，测量来自发布前的 [双架构构建验证](https://github.com/fhwangyinan/review-api/actions/runs/47146718960)：
-
-| 架构  | v1.4.0 已发布镜像 | v1.4.1 构建（约） |   减少 |
-| ----- | ----------------: | ----------------: | -----: |
-| amd64 |          81.11 MB |          53.68 MB | 约 34% |
-| arm64 |          81.15 MB |          53.72 MB | 约 34% |
-
-这里使用十进制 MB。旧镜像约 79.9 MB 来自基础镜像层，TypeScript 会在构建时转为 JavaScript，编译器不需要留在运行镜像中；剩余体积主要来自 Node 运行时，而不是歌曲匹配代码。实际大小会随 Node/Alpine 基础镜像更新而变化。
-
-CI 的 **Validate TypeScript and Workers** 运行摘要会列出两种架构的压缩层总大小。`latest` 随正式版本发布更新；后续主分支的 Dockerfile 改动仍需重新发布才会进入镜像，现有版本标签不会自动改变。
-
-测试当前源码的镜像，使用从容器内可访问的 api-enhanced 地址：
+需要运行自己修改的源码时，在源码仓库根目录构建：
 
 ```bash
 docker build --pull -t music-review-api:local .
 docker run --rm -p 8383:8383 \
-  -e WYY_API_BASE_URL=http://你的上游地址:3000 \
+  -e WYY_API_BASE_URL=https://api.example.com \
   music-review-api:local
 ```
 
-检查体积：
+上游地址必须从容器内可访问。自行构建不会更新远程 `latest`。检查本机占用：
 
 ```bash
 docker image inspect music-review-api:local --format '{{.Size}}'
@@ -113,14 +154,8 @@ docker history music-review-api:local
 docker system df
 ```
 
-第一条输出解压后的字节数，CI 报告的是压缩层总大小。旧镜像和构建缓存仍会占磁盘，需要按自己保留/回退镜像的策略清理。
+## 域名和反向代理
 
-## 反向代理与连通性
+同一容器网络的反向代理可使用 `http://review-api:8383`，宿主机上的代理使用已映射端口。保留路径、查询参数和 `Authorization` 请求头，超时设置需覆盖评论服务的六秒查询预算及传输时间。
 
-通过域名分享时，把反向代理上游设为 `http://review-api:8383`（同一容器网络），或宿主机对应端口。保留完整查询参数和 `Authorization` 请求头，代理超时应覆盖服务的六秒查询时限并留出传输时间。
-
-```bash
-curl -i http://localhost:8383/comments
-```
-
-未启用鉴权时应返回 HTTP `400` 和 `title is required`；启用鉴权时无令牌返回 `403`。这能验证启动和网络，不会请求网易云。其他问题见 [排错指南](troubleshooting.md)。
+只有一个提供 JSON 的 HTTP 接口，无需配置静态网页目录。局域网能访问后，再检查域名、代理和外部网络。浏览器跨域接入的请求头要求见 [接口文档](api.md#鉴权)，常见问题见 [排错指南](troubleshooting.md)。
