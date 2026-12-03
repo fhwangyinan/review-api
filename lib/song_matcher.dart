@@ -113,9 +113,9 @@ class _Name {
     final left = keys.keys.first.runes.toList();
     final right = other.keys.keys.first.runes.toList();
     final length = math.max(left.length, right.length);
-    if (math.min(left.length, right.length) < 8 ||
+    if (math.min(left.length, right.length) < 4 ||
         length > 128 ||
-        (left.length - right.length).abs() > length * .12) {
+        (left.length - right.length).abs() > math.max(1, length * .2)) {
       return 0;
     }
     var previous = List.generate(right.length + 1, (index) => index);
@@ -316,18 +316,29 @@ class _Title {
         final edition = _versionLabel(simplified);
         final rawLabel = suffix[0]!;
         nonRatingLabels.add(rawLabel);
-        if (edition == null || version != null) {
+        if (edition == null) {
           labels.add(rawLabel);
           final qualifier = _Name(label).keys.keys.firstOrNull;
           if (qualifier != null) qualifiers.add(qualifier);
         } else {
-          version = edition.kind;
-          liveLocation = _location(simplified);
-          year = _year.firstMatch(simplified)?.group(0);
-          if (version == _Version.remix || version == _Version.remaster) {
+          ({_Version kind, String detail})? attribute = edition;
+          var remaining = simplified;
+          while (attribute != null) {
+            versions.add(attribute.kind);
+            years[attribute.kind] ??= _year.firstMatch(remaining)?.group(0);
+            liveLocation ??= _location(remaining);
+            if (attribute.detail == remaining) break;
+            remaining = attribute.detail;
+            attribute = _versionLabel(remaining);
+          }
+          if (versions.contains(_Version.live)) {
+            liveLocation = _location('live $remaining') ?? liveLocation;
+          }
+          if (edition.kind == _Version.remix ||
+              edition.kind == _Version.remaster) {
             final detail = _Name(
               _creditWords
-                  .allMatches(edition.detail)
+                  .allMatches(remaining)
                   .map((word) => word[0]!)
                   .where((word) => !_versionFiller.contains(word))
                   .join(' '),
@@ -351,10 +362,12 @@ class _Title {
   late final String withoutRating;
   late final Set<String> qualifiers;
   bool get hasQualifier => qualifiers.isNotEmpty;
-  _Version? version;
+  final versions = <_Version>{};
+  _Version? get version => _Version.values.where(versions.contains).firstOrNull;
   _ContentRating? contentRating;
   _Name? liveLocation;
-  String? year;
+  final years = <_Version, String?>{};
+  String? get year => years[version];
   _Name? editionDetail;
 
   bool canCompareBase(_Title other) =>
@@ -502,7 +515,15 @@ class _Matcher {
     query.album,
     _albumTitle,
   );
-  late final _Version? _version = _title.version ?? _albumVersionHint;
+  late final _Version? _version = _Version.values
+      .where(
+        {
+          ..._title.versions,
+          ..._albumTitle.versions,
+          ?_albumVersionHint,
+        }.contains,
+      )
+      .firstOrNull;
   late final _ContentRating? _rating =
       _title.contentRating ?? _albumTitle.contentRating;
   late final _Name? _locationHint =
@@ -555,6 +576,26 @@ class _Matcher {
     final primary = track.titleInfo.first;
     final albumTitle = track.albumInfo;
     final primaryVersion = _trackVersion(track);
+    final wantedAttributes = {
+      ..._albumTitle.versions,
+      ..._title.versions,
+      ?_albumVersionHint,
+    };
+    final actualAttributes = {
+      ...track.versions,
+      if (_sameNamedRelease(track)) ?_albumVersionHint,
+    };
+    if (!albumVersionFallback && wantedAttributes.isNotEmpty) {
+      if (!actualAttributes.containsAll(wantedAttributes)) return 0;
+      if (!wantedAttributes.containsAll(actualAttributes) &&
+          (_title.versions.isNotEmpty ||
+              actualAttributes
+                  .difference(wantedAttributes)
+                  .any((attribute) => attribute != _Version.acoustic) ||
+              (_durationDifference(track) ?? double.infinity) > 2)) {
+        return 0;
+      }
+    }
     if (_rating != null && track.rating != null && _rating != track.rating) {
       return 0;
     }
@@ -576,7 +617,11 @@ class _Matcher {
         : isNearbyRadio || acousticOnLiveRelease
         ? primaryVersion
         : _version;
-    if (primaryVersion != null && primaryVersion != wantedVersion) return 0;
+    if (wantedAttributes.isEmpty &&
+        primaryVersion != null &&
+        primaryVersion != wantedVersion) {
+      return 0;
+    }
     final detail = albumVersionFallback
         ? null
         : _title.editionDetail ??
@@ -584,8 +629,8 @@ class _Matcher {
                   ? _albumTitle.editionDetail
                   : null);
     final year =
-        _title.year ??
-        _albumTitle.year ??
+        _title.years[_Version.live] ??
+        _albumTitle.years[_Version.live] ??
         (_version == _Version.live
             ? _year.firstMatch(_albumTitle.baseText)?.group(0)
             : null);
@@ -594,7 +639,7 @@ class _Matcher {
     for (final (index, candidate) in track.titleInfo.indexed) {
       final isPrimary = index == 0;
       final version = candidate.version ?? primaryVersion;
-      if (version != wantedVersion ||
+      if ((wantedAttributes.isEmpty && version != wantedVersion) ||
           _title.ratingConflictsWith(candidate) ||
           _albumTitle.ratingConflictsWith(candidate)) {
         continue;
@@ -724,10 +769,7 @@ class _Matcher {
   double _durationScore(_Track track) {
     final difference = _durationResidual(track);
     if (difference == null) return 0;
-    if (difference <= 2) return 1 - difference * .025;
-    if (difference <= 5) return .95 - (difference - 2) * .05;
-    if (difference <= 10) return .8 - (difference - 5) * .08;
-    return math.max(0, .4 - (difference - 10) * .04);
+    return math.exp(-math.pow(difference / 6, 2));
   }
 
   _Candidate? _score(_Track track) {
@@ -739,12 +781,20 @@ class _Matcher {
       albumVersionFallback: albumVersionFallback,
     );
     final hasArtist = _artistParts.isNotEmpty;
-    if (title < (hasArtist ? .86 : .97) || (hasArtist && artist < .86)) {
+    if (title < (hasArtist ? .85 : .97) || (hasArtist && artist < .86)) {
       return null;
     }
     final album = _albumMatch(track, title, artist);
     final difference = _durationDifference(track);
     final input = query.duration;
+    final recognizedName = track.titleInfo.any(
+      (candidate) => _title.name.matches(candidate.name) > 0,
+    );
+    if (title < .94 &&
+        !recognizedName &&
+        (artist < .97 || (difference ?? double.infinity) > 2)) {
+      return null;
+    }
     if (_albumTitle.hasQualifier &&
         album < 2 &&
         _albumTitle.base.matches(track.albumInfo.base) >= 2) {
@@ -755,7 +805,9 @@ class _Matcher {
     }
     if (input != null &&
         difference == null &&
-        (title < .96 || artist < .96 || album < 2)) {
+        (title < .96 ||
+            artist < .96 ||
+            (query.album.isNotEmpty && album < 2))) {
       return null;
     }
 
@@ -786,7 +838,21 @@ class _Matcher {
         ? 4
         : 0;
     final ratingEvidence = _rating != null && _rating == track.rating ? 3 : 0;
-    final score = points / weight * 100 + versionEvidence + ratingEvidence;
+    final lengthEvidence =
+        title >= .97 && artist >= .97 && _durationResidual(track) == 0 ? 3 : 0;
+    final labelEvidence =
+        (_title.hasQualifier &&
+                _title.complete.matches(trackTitle.complete) >= 2) ||
+            ((_albumTitle.hasQualifier || _albumVersionHint != null) &&
+                album == 3)
+        ? 3
+        : 0;
+    final score =
+        points / weight * 100 +
+        versionEvidence +
+        ratingEvidence +
+        lengthEvidence +
+        labelEvidence;
     if (score < 82) return null;
     return (
       track: track,
@@ -801,7 +867,11 @@ class _Matcher {
 
   bool _sameCommentGroup(_Track first, _Track other) {
     final version = _trackVersion(first);
-    if (version != _trackVersion(other)) return false;
+    if (version != _trackVersion(other) ||
+        first.versions.length != other.versions.length ||
+        !first.versions.containsAll(other.versions)) {
+      return false;
+    }
     final a = first.titleInfo.first;
     final b = other.titleInfo.first;
     final firstLabel = a.editionDetail ?? first.albumInfo.editionDetail;
@@ -931,36 +1001,6 @@ class _Matcher {
     return rank != 0 ? rank : a.id.compareTo(b.id);
   }
 
-  bool _decisivelyAhead(_Candidate lead, _Candidate rival) {
-    if (lead.score - rival.score >= 4) return true;
-    if (lead.album >= 2 && rival.album < 2) return true;
-    if ((_albumTitle.hasQualifier || _albumVersionHint != null) &&
-        lead.album == 3 &&
-        rival.album < 3) {
-      return true;
-    }
-    if (_title.hasQualifier && lead.title >= .99 && rival.title <= .96) {
-      return true;
-    }
-    if (_rating != null &&
-        lead.track.rating == _rating &&
-        rival.track.rating != _rating) {
-      return true;
-    }
-    if (lead.title >= .96 && lead.artist >= .97 && rival.artist <= .93) {
-      return true;
-    }
-    final firstDuration = lead.durationDifference;
-    final otherDuration = rival.durationDifference;
-    return firstDuration != null &&
-        otherDuration != null &&
-        firstDuration <= 2 &&
-        otherDuration >= 3 &&
-        otherDuration - firstDuration >= 1.5 &&
-        lead.title >= .96 &&
-        lead.artist >= .9;
-  }
-
   final catalogTracks = <int>{};
 
   bool _canonicalRelease(_Candidate candidate) {
@@ -978,47 +1018,13 @@ class _Matcher {
             track.albumInfo.name.matches(track.titleInfo.first.name) >= 2);
   }
 
-  List<_Candidate>? _groupMatchingLength(
-    Iterable<_Track> tracks,
-    List<List<_Candidate>> contenders,
-  ) {
-    if (query.duration == null ||
-        query.album.isEmpty ||
-        _version != null ||
-        _rating != null) {
-      return null;
-    }
-
-    final matchingGroups = contenders
-        .where(
-          (group) => group.any(
-            (candidate) =>
-                candidate.title >= .97 &&
-                candidate.artist >= .97 &&
-                _trackVersion(candidate.track) == null &&
-                candidate.track.rating == null &&
-                _durationResidual(candidate.track) == 0,
-          ),
-        )
-        .take(2)
-        .toList();
-    if (matchingGroups.length != 1) return null;
-
-    // Treat the album as conflicting evidence only when we can identify its
-    // own version and its length is clearly different.
-    final albumTracks = tracks.where((track) {
-      if (!_sameNamedRelease(track)) return false;
-      final artist = _artistScore(track);
-      return artist >= .97 && _titleScore(track, artist: artist) >= .97;
-    }).toList();
-    return albumTracks.isNotEmpty &&
-            albumTracks.every((track) => (_durationDifference(track) ?? 0) >= 6)
-        ? matchingGroups.single
-        : null;
-  }
-
   _Match best(Iterable<_Track> tracks, {bool allowCatalogPreference = false}) {
     final ranked = tracks.map(_score).nonNulls.toList();
+    if (ranked.any(
+      (candidate) => candidate.title >= .97 && candidate.artist >= .97,
+    )) {
+      ranked.removeWhere((candidate) => candidate.title < .94);
+    }
     if (_albumVersionHint != null &&
         ranked.any(
           (candidate) =>
@@ -1085,26 +1091,21 @@ class _Matcher {
       groups.first,
       ...groups
           .skip(1)
-          .where((group) => !_decisivelyAhead(leader, group.first)),
+          .where((group) => leader.score - group.first.score < 2.5),
     ];
     var winner = groups.first;
     var preference = 'matched';
     if (contenders.length > 1) {
-      final lengthMatch = _groupMatchingLength(tracks, contenders);
       final onlyAlbumFallbacks = contenders.every(
         (group) => group.first.albumVersionFallback,
       );
       final canonical =
-          lengthMatch == null &&
-              allowCatalogPreference &&
+          allowCatalogPreference &&
               _rating == null &&
               ((_version == null && query.album.isEmpty) || onlyAlbumFallbacks)
           ? contenders.where((group) => group.any(_canonicalRelease)).toList()
           : const <List<_Candidate>>[];
-      if (lengthMatch != null) {
-        winner = lengthMatch;
-        preference = 'duration_preference';
-      } else if (canonical.length == 1) {
+      if (canonical.length == 1) {
         winner = canonical.single;
         preference = 'catalog_preference';
       } else {
@@ -1125,6 +1126,7 @@ class _Matcher {
     final confident =
         winner.length == 1 &&
         contenders.length == 1 &&
+        (_version == _Version.radio || !radioSearchUseful(tracks)) &&
         !needsCatalog &&
         top.score >= 90 &&
         top.title >= .96 &&

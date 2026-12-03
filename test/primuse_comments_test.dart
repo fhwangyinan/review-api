@@ -29,6 +29,8 @@ void main() {
   late Map<int, Map<String, Object?>> releaseMetadata;
   late Map<int, int> commentTotals;
   late Set<int> upstreamConnections;
+  late Map<int, int> commentPageStatuses;
+  late Map<String, Duration> routeDelays;
 
   const comment = {
     'commentId': 42,
@@ -94,9 +96,13 @@ void main() {
     };
     commentStatus = 200;
     detailStatus = 200;
+    commentPageStatuses = {};
+    routeDelays = {};
     upstream.listen((incoming) async {
       upstreamRequests.add(incoming.uri);
       upstreamConnections.add(incoming.connectionInfo!.remotePort);
+      final delay = routeDelays[incoming.uri.path];
+      if (delay != null) await Future<void>.delayed(delay);
       final response = incoming.response;
       response.headers.contentType = ContentType.json;
       final params = incoming.uri.queryParameters;
@@ -158,11 +164,15 @@ void main() {
       } else if (incoming.uri.path == '/comment/music') {
         response.write(jsonEncode({'code': 200, 'total': 2, ...commentPage}));
       } else if (incoming.uri.path == '/comment/new') {
-        response.statusCode = commentStatus;
+        final id = int.parse(params['id']!);
+        final status = params['pageSize'] == '1'
+            ? commentStatus
+            : commentPageStatuses[id] ?? commentStatus;
+        response.statusCode = status;
         final total = commentTotals[int.parse(params['id']!)];
         response.write(
           jsonEncode({
-            'code': commentStatus,
+            'code': status,
             'data': {
               ...commentPage,
               'totalCount': ?total,
@@ -1953,6 +1963,456 @@ void main() {
         '/comment/new',
       ]);
       expect(upstreamConnections, hasLength(1));
+    },
+  );
+
+  test(
+    'recovers a confirmed empty first source and pins pagination to the alternative',
+    () async {
+      Map<String, Object?> source(int id) => {
+        ...track(id, 'Skyfall', 'Artist', album: 'Album', durationMs: 200000),
+        'ar': [
+          {'id': 4, 'name': 'Artist'},
+        ],
+        'cp': 7001,
+      };
+      searchTracks = [source(250)];
+      cloudTracks = [source(251)];
+      detailTracks = [...searchTracks, ...cloudTracks];
+      commentTotals = {250: 0, 251: 25};
+      final query = {
+        'title': 'Skyfall',
+        'artist': 'Artist',
+        'album': 'Album',
+        'duration': '200',
+      };
+      final responses = await Future.wait(
+        List.generate(8, (_) => service.primuse(request(query))),
+      );
+      final body = jsonDecode(await responses.first.readAsString());
+      for (final response in responses.skip(1)) {
+        expect(jsonDecode(await response.readAsString())['total'], 25);
+      }
+      expect(body['total'], 25);
+      expect(upstreamRequests.last.queryParameters['id'], '251');
+      final searches = upstreamRequests
+          .where((uri) => uri.path == '/search')
+          .length;
+      searchTracks = [];
+      await service.primuse(
+        request({
+          ...query,
+          'page': '2',
+          'cursor': body['nextCursor'] as String,
+        }),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '251');
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/search'),
+        hasLength(searches),
+      );
+      await service.primuse(request(query));
+      expect(upstreamRequests.last.queryParameters['id'], '251');
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/search'),
+        hasLength(searches),
+      );
+    },
+  );
+
+  test(
+    'continues probing trusted duplicates after three confirmed empty sources',
+    () async {
+      searchTracks = [
+        for (var id = 260; id < 266; id++)
+          {
+            ...track(
+              id,
+              'Skyfall',
+              'Artist',
+              album: 'Album',
+              durationMs: 200000,
+            ),
+            'ar': [
+              {'id': 4, 'name': 'Artist'},
+            ],
+            'cp': 7001,
+          },
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {260: 0, 261: 0, 262: 0, 263: 25, 264: 70, 265: 0};
+      final result = await service.primuse(
+        request({
+          'title': 'Skyfall',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(jsonDecode(await result.readAsString())['total'], 70);
+      expect(upstreamRequests.last.queryParameters['id'], '264');
+      expect(
+        upstreamRequests.where(
+          (uri) =>
+              uri.path == '/comment/new' &&
+              uri.queryParameters['pageSize'] == '1',
+        ),
+        hasLength(6),
+      );
+    },
+  );
+
+  test(
+    'keeps a zero-comment studio recording separate from a popular live version',
+    () async {
+      searchTracks = [
+        {
+          ...track(
+            270,
+            'Skyfall',
+            'Artist',
+            album: 'Album',
+            durationMs: 200000,
+          ),
+          'ar': [
+            {'id': 4, 'name': 'Artist'},
+          ],
+          'cp': 7001,
+        },
+      ];
+      cloudTracks = [
+        {
+          ...track(
+            271,
+            'Skyfall (Live)',
+            'Artist',
+            album: 'Live at London',
+            durationMs: 200000,
+          ),
+          'ar': [
+            {'id': 4, 'name': 'Artist'},
+          ],
+          'cp': 7001,
+        },
+      ];
+      detailTracks = [...searchTracks, ...cloudTracks];
+      commentTotals = {270: 0, 271: 100000};
+      final result = await service.primuse(
+        request({
+          'title': 'Skyfall',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(jsonDecode(await result.readAsString()), noMatch);
+      expect(
+        upstreamRequests
+            .where((uri) => uri.path == '/comment/new')
+            .map((uri) => uri.queryParameters['id']),
+        isNot(contains('271')),
+      );
+    },
+  );
+
+  test(
+    'matches a short title typo only with a matching artist and length',
+    () async {
+      searchTracks = [track(280, 'Skyfall', 'Artist', durationMs: 200000)];
+      for (final (artist, length, accepted) in [
+        ('Artist', '200', true),
+        ('Other Artist', '200', false),
+        ('Artist', '220', false),
+        ('Artist', null, false),
+      ]) {
+        upstreamRequests.clear();
+        final result = await service.primuse(
+          request({'title': 'Skyfal', 'artist': artist, 'duration': ?length}),
+        );
+        final body = jsonDecode(await result.readAsString());
+        expect(
+          body['comments'],
+          accepted ? [comment] : [],
+          reason: '$artist $length',
+        );
+      }
+    },
+  );
+
+  test(
+    'selects a clearly length-matched recording without requiring an album',
+    () async {
+      searchTracks = [
+        track(290, 'Skyfall', 'Artist', album: 'First', durationMs: 200000),
+        track(291, 'Skyfall', 'Artist', album: 'Second', durationMs: 202100),
+      ];
+      commentTotals = {290: 12, 291: 10000};
+      final result = await service.primuse(
+        request({'title': 'Skyfall', 'artist': 'Artist', 'duration': '200'}),
+      );
+      expect(jsonDecode(await result.readAsString())['total'], 12);
+      expect(upstreamRequests.last.queryParameters['id'], '290');
+    },
+  );
+
+  test(
+    'compares multiple recording tags independently of their order',
+    () async {
+      searchTracks = [
+        {
+          ...track(
+            300,
+            'Skyfall (Acoustic) (Live)',
+            'Artist',
+            album: 'Live at London',
+            durationMs: 200000,
+          ),
+          'ar': [
+            {'id': 4, 'name': 'Artist'},
+          ],
+          'cp': 7001,
+        },
+        {
+          ...track(
+            301,
+            'Skyfall (Live) (Unplugged)',
+            'Artist',
+            album: 'Live at London',
+            durationMs: 200000,
+          ),
+          'ar': [
+            {'id': 4, 'name': 'Artist'},
+          ],
+          'cp': 7001,
+        },
+        {
+          ...track(
+            302,
+            'Skyfall (Live)',
+            'Artist',
+            album: 'Live at London',
+            durationMs: 200000,
+          ),
+          'ar': [
+            {'id': 4, 'name': 'Artist'},
+          ],
+          'cp': 7001,
+        },
+      ];
+      commentTotals = {300: 9, 301: 40, 302: 10000};
+      for (final title in [
+        'Skyfall (Live) (Acoustic)',
+        'Skyfall (Unplugged) (Live)',
+        'Skyfall (Acoustic Live)',
+        'Skyfall (Live Unplugged)',
+      ]) {
+        final result = await service.primuse(
+          request({'title': title, 'artist': 'Artist', 'duration': '200'}),
+        );
+        expect(jsonDecode(await result.readAsString())['total'], 40);
+        expect(upstreamRequests.last.queryParameters['id'], '301');
+      }
+    },
+  );
+
+  test(
+    'prefers an exact title with missing duration over a different fuzzy title',
+    () async {
+      searchTracks = [
+        track(310, 'Skyfall', 'Artist', album: 'Album'),
+        track(311, 'Skyfail', 'Artist', album: 'Album', durationMs: 200000),
+      ];
+      commentTotals = {310: 50, 311: 10000};
+      for (final album in ['Album', '']) {
+        final response = await service.primuse(
+          request({
+            'title': 'Skyfall',
+            'artist': 'Artist',
+            'album': album,
+            'duration': '200',
+          }),
+        );
+        expect(jsonDecode(await response.readAsString())['total'], 50);
+        expect(upstreamRequests.last.queryParameters['id'], '310');
+      }
+    },
+  );
+
+  test(
+    'rejects an additional remix attribute when a live recording was requested',
+    () async {
+      searchTracks = [
+        track(
+          312,
+          'Skyfall (Tokyo Remix) (Live)',
+          'Artist',
+          album: 'Album',
+          durationMs: 200000,
+        ),
+      ];
+      final response = await service.primuse(
+        request({
+          'title': 'Skyfall (Live)',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(jsonDecode(await response.readAsString()), noMatch);
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/comment/new'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'keeps live and remaster years independent when their label order changes',
+    () async {
+      searchTracks = [
+        track(
+          313,
+          'Skyfall (2026 Remaster) (Live at London 2014)',
+          'Artist',
+          album: 'Album',
+          durationMs: 200000,
+        ),
+      ];
+      for (final title in [
+        'Skyfall (Live at London 2014) (2026 Remaster)',
+        'Skyfall (2026 Remaster) (Live at London 2014)',
+      ]) {
+        final response = await service.primuse(
+          request({
+            'title': title,
+            'artist': 'Artist',
+            'album': 'Album',
+            'duration': '200',
+          }),
+        );
+        expect(jsonDecode(await response.readAsString())['comments'], [
+          comment,
+        ]);
+        expect(upstreamRequests.last.queryParameters['id'], '313');
+      }
+      final different = await service.primuse(
+        request({
+          'title': 'Skyfall (Live at London 2013) (2026 Remaster)',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(jsonDecode(await different.readAsString()), noMatch);
+    },
+  );
+
+  test('combines recording attributes from the title and album', () async {
+    searchTracks = [
+      {
+        ...track(
+          314,
+          'Skyfall',
+          'Artist',
+          album: 'Album (Live) (Acoustic)',
+          durationMs: 200000,
+        ),
+        'ar': [
+          {'id': 4, 'name': 'Artist'},
+        ],
+      },
+    ];
+    final response = await service.primuse(
+      request({
+        'title': 'Skyfall (Acoustic) (Live)',
+        'artist': 'Artist',
+        'album': 'Album (Live) (Acoustic)',
+        'duration': '200',
+      }),
+    );
+    expect(jsonDecode(await response.readAsString())['comments'], [comment]);
+    expect(upstreamRequests.last.queryParameters['id'], '314');
+  });
+
+  test(
+    'recovers a failed comment page with a healthy source and keeps its cursor',
+    () async {
+      searchTracks = [
+        for (final id in [320, 321])
+          {
+            ...track(
+              id,
+              'Skyfall',
+              'Artist',
+              album: 'Album',
+              durationMs: 200000,
+            ),
+            'ar': [
+              {'id': 4, 'name': 'Artist'},
+            ],
+            'cp': 7001,
+          },
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {320: 100, 321: 90};
+      commentPageStatuses = {320: 503};
+      final query = {
+        'title': 'Skyfall',
+        'artist': 'Artist',
+        'album': 'Album',
+        'duration': '200',
+      };
+      final response = await service.primuse(request(query));
+      final body = jsonDecode(await response.readAsString());
+      expect(response.statusCode, 200);
+      expect(body['total'], 90);
+      expect(upstreamRequests.last.queryParameters['id'], '321');
+      final lookups = upstreamRequests
+          .where((uri) => uri.path == '/search')
+          .length;
+      commentPageStatuses[321] = 503;
+      final failedPage = await service.primuse(
+        request({
+          ...query,
+          'page': '2',
+          'cursor': body['nextCursor'] as String,
+        }),
+      );
+      expect(failedPage.statusCode, 502);
+      expect(upstreamRequests.last.queryParameters['id'], '321');
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/search'),
+        hasLength(lookups),
+      );
+    },
+  );
+
+  test(
+    'shares one deadline across lookup, failed comment page and recovery',
+    () async {
+      searchTracks = [
+        track(330, 'Skyfall', 'Artist', album: 'Album', durationMs: 200000),
+      ];
+      commentStatus = 503;
+      routeDelays = {
+        '/search': const Duration(milliseconds: 1200),
+        '/comment/new': const Duration(milliseconds: 4300),
+      };
+      final elapsed = Stopwatch()..start();
+      final response = await service.primuse(
+        request({
+          'title': 'Skyfall',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(response.statusCode, 504);
+      expect(elapsed.elapsed, lessThan(const Duration(milliseconds: 7500)));
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/search'),
+        hasLength(2),
+      );
     },
   );
 

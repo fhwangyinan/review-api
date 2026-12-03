@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -9,6 +10,8 @@ import 'package:unorm_dart/unorm_dart.dart' as unicode;
 import 'https_utils.dart';
 
 part 'song_matcher.dart';
+
+const commentRequestTimeout = Duration(seconds: 6);
 
 typedef _CommentCount = ({int? total, bool hasComments});
 
@@ -79,20 +82,37 @@ class SongLookup {
   final HttpsUtils _http;
   final SongAliases aliases;
   final _cache = <SongQuery, ({int id, DateTime expires})>{};
-  final _pending = <SongQuery, Future<int?>>{};
+  final _pending = <({SongQuery query, int? emptySource}), Future<int?>>{};
   final _commentCounts = <int, ({_CommentCount count, DateTime expires})>{};
-  static const _lookupBudget = Duration(seconds: 6);
+  static const _lookupBudget = commentRequestTimeout;
 
-  Future<int?> find(SongQuery query) async {
+  Future<int?> find(
+    SongQuery query, {
+    int? emptySource,
+    Stopwatch? elapsed,
+  }) async {
     final cached = _cache.remove(query);
-    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+    if (emptySource == null &&
+        cached != null &&
+        cached.id != emptySource &&
+        cached.expires.isAfter(DateTime.now())) {
       _cache[query] = cached;
       return cached.id;
     }
 
-    return _pending.putIfAbsent(query, () async {
+    final clock = elapsed ?? (Stopwatch()..start());
+    final remaining = commentRequestTimeout - clock.elapsed;
+    if (remaining <= Duration.zero) {
+      throw TimeoutException('Comment lookup deadline exceeded');
+    }
+    final lookup = (query: query, emptySource: emptySource);
+    final pending = _pending.putIfAbsent(lookup, () async {
       try {
-        final match = await _find(query);
+        final match = await _find(
+          query,
+          emptySource: emptySource,
+          elapsed: clock,
+        );
         if (match != null) {
           if (_cache.length >= 128) _cache.remove(_cache.keys.first);
           _cache[query] = (
@@ -102,13 +122,17 @@ class SongLookup {
         }
         return match;
       } finally {
-        _pending.remove(query);
+        _pending.remove(lookup);
       }
     });
+    return pending.timeout(remaining);
   }
 
-  Future<int?> _find(SongQuery query) async {
-    final elapsed = Stopwatch()..start();
+  Future<int?> _find(
+    SongQuery query, {
+    int? emptySource,
+    required Stopwatch elapsed,
+  }) async {
     final matcher = _Matcher(query);
     final keywords = [
       query.title,
@@ -129,7 +153,8 @@ class SongLookup {
         .map((entry) => entry.key)
         .toList();
     final initial = matcher.best(tracks.values);
-    if (initial.confident &&
+    if (emptySource == null &&
+        initial.confident &&
         aliasIds.every((id) => id == initial.candidates.first.track.id)) {
       return initial.candidates.first.track.id;
     }
@@ -165,7 +190,8 @@ class SongLookup {
     }
 
     var match = matcher.best(tracks.values);
-    if (match.confident &&
+    if (emptySource == null &&
+        match.confident &&
         aliasIds.every((id) => id == match.candidates.first.track.id)) {
       return match.candidates.first.track.id;
     }
@@ -181,6 +207,7 @@ class SongLookup {
 
     final detailIds = {
       ...aliasIds,
+      ?emptySource,
       ...matcher.detailOrder(tracks.values),
     }.take(24).toList();
     for (var offset = 0; offset < detailIds.length; offset += 12) {
@@ -197,7 +224,7 @@ class SongLookup {
         );
       }
       match = matcher.best(tracks.values);
-      if (match.confident && catalog == null) {
+      if (emptySource == null && match.confident && catalog == null) {
         return match.candidates.first.track.id;
       }
     }
@@ -236,6 +263,9 @@ class SongLookup {
       upstreamIncomplete |= recovered.incomplete;
       match = matcher.best(tracks.values, allowCatalogPreference: true);
     }
+    if (elapsed.elapsed >= commentRequestTimeout) {
+      throw TimeoutException('Comment lookup deadline exceeded');
+    }
     if (match.candidates.isEmpty && upstreamIncomplete) {
       throw const FormatException('Upstream lookup did not finish');
     }
@@ -256,7 +286,18 @@ class SongLookup {
       );
       return null;
     }
-    final commentSource = await _chooseCommentSource(match.candidates, elapsed);
+    final eligible = match.candidates
+        .where((candidate) => candidate.track.id != emptySource)
+        .toList();
+    if (emptySource != null) {
+      final anchor = tracks[emptySource];
+      if (anchor == null) return null;
+      eligible.removeWhere(
+        (candidate) => !matcher._sameCommentGroup(anchor, candidate.track),
+      );
+    }
+    if (eligible.isEmpty) return null;
+    final commentSource = await _chooseCommentSource(eligible, elapsed);
     if (match.reason != 'matched') {
       print('Comment lookup: ${match.reason} id=$commentSource');
     }
@@ -269,24 +310,29 @@ class SongLookup {
   ) async {
     final first = candidates.first.track.id;
     if (candidates.length == 1) return first;
-    final sources = candidates.take(3).toList();
-    final counts = await Future.wait([
-      for (final candidate in sources)
-        _commentCount(candidate.track.id, elapsed),
-    ]);
+    final sources = candidates.take(12).toList();
     var choice = 0;
     var bestTotal = 0;
     var foundComments = false;
-    for (final (index, count) in counts.indexed) {
-      // A nonempty sample without a total is useful evidence. Known positive
-      // totals take priority and timeouts leave the catalog order available.
-      final total = count?.total ?? 0;
-      final hasComments = total > 0 || (count?.hasComments ?? false);
-      if (total > bestTotal || (!foundComments && hasComments)) {
-        bestTotal = total;
-        foundComments = true;
-        choice = index;
+    for (var offset = 0; offset < sources.length; offset += 3) {
+      if (elapsed.elapsed >= _lookupBudget) break;
+      final batch = sources.skip(offset).take(3);
+      final counts = await Future.wait([
+        for (final candidate in batch)
+          _commentCount(candidate.track.id, elapsed),
+      ]);
+      for (final (index, count) in counts.indexed) {
+        // A nonempty sample without a total is useful evidence. Known positive
+        // totals take priority and timeouts leave the catalog order available.
+        final total = count?.total ?? 0;
+        final hasComments = total > 0 || (count?.hasComments ?? false);
+        if (total > bestTotal || (!foundComments && hasComments)) {
+          bestTotal = total;
+          foundComments = true;
+          choice = offset + index;
+        }
       }
+      if (foundComments) break;
     }
     return sources[choice].track.id;
   }
@@ -638,17 +684,20 @@ class _Track {
       .toList();
   late final albumInfo = albumTitles.firstOrNull ?? _Title('');
   late final rating = titleInfo.first.contentRating ?? albumInfo.contentRating;
-  late final version =
-      titleInfo.first.version ??
-      _albumVersion(albums.firstOrNull ?? '', albumInfo) ??
-      (liveRelease ? _Version.live : null);
+  late final versions = <_Version>{
+    ...titleInfo.first.versions,
+    ...albumInfo.versions,
+    ?_albumVersion(albums.firstOrNull ?? '', albumInfo),
+    if (liveRelease) _Version.live,
+  };
+  late final version = _Version.values.where(versions.contains).firstOrNull;
   late final liveLocation =
       titleInfo.first.liveLocation ??
       albumInfo.liveLocation ??
       _location(albumInfo.baseText);
   late final liveYear =
-      titleInfo.first.year ??
-      albumInfo.year ??
+      titleInfo.first.years[_Version.live] ??
+      albumInfo.years[_Version.live] ??
       _year.firstMatch(albumInfo.baseText)?[0];
   late final artistNames = artists
       .expand(_artistNames)

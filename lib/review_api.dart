@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -105,8 +106,9 @@ class GetCommentList {
       });
     }
 
+    final elapsed = Stopwatch()..start();
     try {
-      final songId = pageCursor?.id ?? await _songLookup.find(query);
+      var songId = pageCursor?.id ?? await _songLookup.find(query, elapsed: elapsed);
       if (songId == null) {
         return jsonResponse(200, {
           'comments': [],
@@ -117,33 +119,62 @@ class GetCommentList {
 
       final base = config.wyyApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
       final upstreamCursor = pageCursor?.upstream ?? cursor;
-      final url = Uri.parse('$base/comment/new').replace(
-        queryParameters: {
-          'type': '0',
-          'id': songId.toString(),
-          'sortType': sort == 'hot' ? '2' : '3',
-          'pageNo': page.toString(),
-          'pageSize': limit.toString(),
-          if (sort == 'latest' && page > 1) 'cursor': upstreamCursor!,
-        },
-      );
-      final response = await _fetchPage(url);
-      if (response.code == 504) {
-        return jsonResponse(504, {
-          'error': 'api-enhanced comment request timed out',
-        });
+      var triedAlternative = false;
+      late Map data;
+      late List comments;
+      Object? featured;
+      while (true) {
+        final url = Uri.parse('$base/comment/new').replace(
+          queryParameters: {
+            'type': '0',
+            'id': songId.toString(),
+            'sortType': sort == 'hot' ? '2' : '3',
+            'pageNo': page.toString(),
+            'pageSize': limit.toString(),
+            if (sort == 'latest' && page > 1) 'cursor': upstreamCursor!,
+          },
+        );
+        final response = await _fetchPage(url, elapsed);
+        final body = response.body;
+        final pageData = body is Map ? body['data'] : null;
+        final pageComments = pageData is Map ? pageData['comments'] : null;
+        final valid = response.code == 200 &&
+            body is Map && body['code'] == 200 &&
+            pageData is Map && pageComments is List;
+        final featuredPage = pageData is Map ? pageData['hotComments'] : null;
+        final total = pageData is Map
+            ? int.tryParse(pageData['totalCount']?.toString() ?? '')
+            : null;
+        final empty = valid && pageComments.isEmpty &&
+            !(featuredPage is List && featuredPage.isNotEmpty) && total == 0;
+        final retryable = const {502, 503, 504}.contains(response.code) ||
+            (response.code == 200 && !valid);
+        if (!triedAlternative && page == 1 &&
+            (empty || retryable) && elapsed.elapsed < commentRequestTimeout) {
+          triedAlternative = true;
+          try {
+            final alternative = await _songLookup.find(
+              query, emptySource: songId, elapsed: elapsed,
+            );
+            if (alternative != null) {
+              songId = alternative;
+              continue;
+            }
+          } on TimeoutException {
+            return jsonResponse(504, {'error': 'Comment request deadline exceeded'});
+          } on Exception {
+            print('Comment lookup: source_recovery_unavailable');
+          }
+        }
+        if (response.code == 504 || elapsed.elapsed >= commentRequestTimeout) {
+          return jsonResponse(504, {'error': 'Comment request deadline exceeded'});
+        }
+        if (!valid) throw const FormatException('Unexpected /comment/new response');
+        data = pageData;
+        comments = pageComments;
+        featured = featuredPage;
+        break;
       }
-      final body = response.body;
-      final data = body is Map ? body['data'] : null;
-      final comments = data is Map ? data['comments'] : null;
-      if (response.code != 200 ||
-          body is! Map ||
-          body['code'] != 200 ||
-          data is! Map ||
-          comments is! List) {
-        throw const FormatException('Unexpected /comment/new response');
-      }
-      final featured = data['hotComments'];
       if (page == 1 && comments.isEmpty &&
           (sort != 'hot' || featured is! List || featured.isEmpty)) {
         print('Comment lookup: matched_no_comments id=$songId');
@@ -173,12 +204,14 @@ class GetCommentList {
         'hasMore': hasMore,
         if (hasMore)
           'nextCursor': _writeCursor(
-            songId,
+            songId!,
             sort == 'latest' ? nextUpstreamCursor : null,
             scope,
             page + 1,
           ),
       });
+    } on TimeoutException {
+      return jsonResponse(504, {'error': 'Comment request deadline exceeded'});
     } on Exception catch (error) {
       final reason = error is FormatException ? error.message : error.runtimeType;
       print('Comment request failed: $reason');
@@ -186,17 +219,24 @@ class GetCommentList {
     }
   }
 
-  Future<XResponse> _fetchPage(Uri url) =>
-      _pendingPages.putIfAbsent(url, () async {
-        try {
-          return await _upstream.get(
-            host: url.toString(),
-            timeout: const Duration(seconds: 5),
-          );
-        } finally {
-          _pendingPages.remove(url);
-        }
-      });
+  Future<XResponse> _fetchPage(Uri url, Stopwatch elapsed) {
+    final remaining = commentRequestTimeout - elapsed.elapsed;
+    if (remaining <= Duration.zero) {
+      return Future.value(XResponse(code: 504));
+    }
+    final pending = _pendingPages.putIfAbsent(url, () async {
+      try {
+        const maximum = Duration(seconds: 5);
+        return await _upstream.get(
+          host: url.toString(),
+          timeout: remaining < maximum ? remaining : maximum,
+        );
+      } finally {
+        _pendingPages.remove(url);
+      }
+    });
+    return pending.timeout(remaining, onTimeout: () => XResponse(code: 504));
+  }
 
   static String? _nextTimestamp(Object? value, String? previous) {
     final timestamp = switch (value) {
