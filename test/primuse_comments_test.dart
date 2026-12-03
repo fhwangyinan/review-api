@@ -23,7 +23,10 @@ void main() {
   late Map<String, List<Map<String, Object?>>> tracksByKeyword;
   late List<Map<String, Object?>> catalogArtists;
   late List<Map<String, Object?>> artistAlbums;
+  late List<Map<String, Object?>> artistTracks;
+  late List<Map<String, Object?>> artistSongTracks;
   late Map<int, List<Map<String, Object?>>> releaseTracks;
+  late Map<int, Map<String, Object?>> releaseMetadata;
   late Map<int, int> commentTotals;
   late Set<int> upstreamConnections;
 
@@ -79,7 +82,10 @@ void main() {
     tracksByKeyword = {};
     catalogArtists = [];
     artistAlbums = [];
+    artistTracks = [];
+    artistSongTracks = [];
     releaseTracks = {};
+    releaseMetadata = {};
     commentTotals = {};
     commentPage = {
       'comments': [comment],
@@ -136,11 +142,17 @@ void main() {
         );
       } else if (incoming.uri.path == '/artist/album') {
         response.write(jsonEncode({'code': 200, 'hotAlbums': artistAlbums}));
+      } else if (incoming.uri.path == '/artists') {
+        response.write(jsonEncode({'code': 200, 'hotSongs': artistTracks}));
+      } else if (incoming.uri.path == '/artist/songs') {
+        response.write(jsonEncode({'code': 200, 'songs': artistSongTracks}));
       } else if (incoming.uri.path == '/album') {
+        final id = int.parse(params['id']!);
         response.write(
           jsonEncode({
             'code': 200,
-            'songs': releaseTracks[int.parse(params['id']!)] ?? [],
+            'songs': releaseTracks[id] ?? [],
+            'album': ?releaseMetadata[id],
           }),
         );
       } else if (incoming.uri.path == '/comment/music') {
@@ -562,6 +574,433 @@ void main() {
   );
 
   test(
+    'relaxes a misleading album version when artist, title and length agree',
+    () async {
+      const artist = 'Imagine Dragons';
+      const title = 'Demons';
+      const album = 'Night Visions (Live)';
+      const studio = 19945735;
+      const concert = 28283979;
+      const acoustic = 28283984;
+      searchTracks = [
+        for (final (id, name, release, milliseconds) in [
+          (studio, title, 'Night Visions (Deluxe)', 177562),
+          (
+            1979899886,
+            title,
+            'Night Visions (Expanded Edition / Super Deluxe)',
+            177506,
+          ),
+          (1979921725, title, 'Night Visions (Expanded Edition)', 177506),
+          (concert, title, 'Night Visions Live', 196160),
+          (acoustic, '$title (Acoustic)', 'Night Visions Live', 187786),
+          (1888809569, '$title (TELYKast Remix)', 'Remixes', 176128),
+          (
+            1979899903,
+            '$title (Live From Red Rocks / 2014)',
+            'Night Visions (Expanded Edition)',
+            196160,
+          ),
+        ])
+          {
+            ...track(
+              id,
+              name,
+              artist,
+              album: release,
+              durationMs: milliseconds,
+            ),
+            'ar': [
+              {'id': 94779, 'name': artist},
+            ],
+            'cp': 7003,
+          },
+      ];
+      detailTracks = searchTracks;
+      catalogArtists = [
+        {'id': 94779, 'name': artist},
+      ];
+      artistAlbums = [
+        {'id': 2767412, 'name': 'Night Visions Live'},
+      ];
+      releaseTracks = {
+        2767412: searchTracks
+            .where((track) => track['id'] == concert || track['id'] == acoustic)
+            .toList(),
+      };
+      artistTracks = [searchTracks.first];
+      commentTotals = {
+        studio: 78000,
+        concert: 348,
+        acoustic: 139,
+        1888809569: 90000,
+      };
+      for (final (name, duration, id) in [
+        (title, '177', studio),
+        (title, '177.562', studio),
+        (title, '196.16', concert),
+        (title, '187.786', acoustic),
+        (title, null, concert),
+        ('$title (Live)', '177.562', null),
+      ]) {
+        upstreamRequests.clear();
+        final response = await service.primuse(
+          request({
+            'title': name,
+            'artist': artist,
+            'album': album,
+            'duration': ?duration,
+          }),
+        );
+        final comments = upstreamRequests.where(
+          (uri) => uri.path == '/comment/new',
+        );
+        if (id == null) {
+          expect(jsonDecode(await response.readAsString()), noMatch);
+          expect(comments, isEmpty);
+        } else {
+          expect(
+            jsonDecode(await response.readAsString())['total'],
+            commentTotals[id],
+          );
+          expect(comments.last.queryParameters['id'], '$id');
+        }
+      }
+    },
+  );
+
+  test(
+    'reads a live release classification from the upstream album details',
+    () async {
+      const artist = 'Artist';
+      const album = 'Echoes in Concert';
+      const releaseId = 961;
+      final concert = track(
+        962,
+        'Echoes',
+        artist,
+        album: album,
+        durationMs: 199000,
+      );
+      searchTracks = [concert];
+      catalogArtists = [
+        {'id': 19, 'name': artist},
+      ];
+      artistAlbums = [
+        {'id': releaseId, 'name': album},
+      ];
+      releaseMetadata = {
+        releaseId: {'id': releaseId, 'name': album, 'subType': '现场版'},
+      };
+      releaseTracks = {
+        releaseId: [concert],
+      };
+      final response = await service.primuse(
+        request({
+          'title': 'Echoes (Live)',
+          'artist': artist,
+          'album': album,
+          'duration': '199',
+        }),
+      );
+      expect(jsonDecode(await response.readAsString())['comments'], [comment]);
+      expect(upstreamRequests.last.queryParameters['id'], '962');
+    },
+  );
+
+  test('recovers Dong Feng Po from the verified artist song catalog', () async {
+    searchTracks = [
+      {
+        ...track(5231708, '东风破', '刘芳', album: '金色大厅', durationMs: 315933),
+        'ar': [
+          {'id': 8359, 'name': '刘芳'},
+        ],
+      },
+      {
+        ...track(3343004015, '把坏天气当风景', '周杰伦♚', durationMs: 120000),
+        'ar': [
+          {'id': 122494823, 'name': '周杰伦♚'},
+        ],
+      },
+    ];
+    catalogArtists = [
+      {'id': 60800058, 'name': '周杰倫', 'musicSize': 1, 'albumSize': 1},
+      {'id': 6452, 'name': '周杰伦', 'musicSize': 591, 'albumSize': 46},
+      {
+        'id': 121573756,
+        'name': 'Jay Chou',
+        'alias': ['周杰倫'],
+      },
+    ];
+    artistAlbums = [
+      {'id': 18905, 'name': '叶惠美'},
+    ];
+    artistSongTracks = [
+      {
+        ...track(186018, '东风破', '周杰伦', album: '叶惠美', durationMs: 315018),
+        'artists': [
+          {'id': 6452, 'name': '周杰伦'},
+        ],
+      },
+    ];
+    commentTotals = {186018: 33986, 5231708: 90000};
+    for (final (title, artist, duration) in [
+      ('东风破', '周杰伦', null),
+      ('东风破', '周杰伦', '315'),
+      ('東風破', '周杰倫', '315.018'),
+    ]) {
+      upstreamRequests.clear();
+      final response = await service.primuse(
+        request({
+          'title': title,
+          'artist': artist,
+          'album': '星座圣典',
+          'duration': ?duration,
+        }),
+      );
+      expect(jsonDecode(await response.readAsString())['total'], 33986);
+      expect(upstreamRequests.last.queryParameters['id'], '186018');
+      final catalog = upstreamRequests.singleWhere(
+        (uri) => uri.path == '/artist/songs',
+      );
+      expect(catalog.queryParameters, {
+        'id': '6452',
+        'order': 'hot',
+        'limit': '100',
+        'offset': '0',
+      });
+    }
+
+    artistSongTracks = [
+      {
+        ...artistSongTracks.single,
+        'artists': [
+          {'id': 999999, 'name': '周杰伦'},
+        ],
+      },
+    ];
+    upstreamRequests.clear();
+    final wrongArtist = await service.primuse(
+      request({
+        'title': '东风破',
+        'artist': '周杰伦',
+        'album': '另一张合辑',
+        'duration': '315',
+      }),
+    );
+    expect(jsonDecode(await wrongArtist.readAsString()), noMatch);
+    expect(
+      upstreamRequests.where((uri) => uri.path == '/artist/songs'),
+      hasLength(1),
+    );
+    expect(
+      upstreamRequests.where((uri) => uri.path == '/comment/new'),
+      isEmpty,
+    );
+  });
+
+  test(
+    'prefers a clear duration match when the album points to another cut',
+    () async {
+      const title = 'Signal';
+      const artist = 'Artist';
+      const album = 'Evening Sessions';
+      searchTracks = [
+        track(171, title, artist, album: 'First Record', durationMs: 200400),
+        track(172, title, artist, album: album, durationMs: 206400),
+      ];
+      commentTotals = {171: 12, 172: 900};
+      for (final (duration, id) in [('200', 171), ('206', 172)]) {
+        final response = await service.primuse(
+          request({
+            'title': title,
+            'artist': artist,
+            'album': album,
+            'duration': duration,
+          }),
+        );
+        expect(
+          jsonDecode(await response.readAsString())['total'],
+          commentTotals[id],
+        );
+        expect(upstreamRequests.last.queryParameters['id'], '$id');
+      }
+    },
+  );
+
+  test(
+    'matches Good Life at 4:15 when the album names the shorter single',
+    () async {
+      const title = 'Good Life';
+      const artist = 'OneRepublic';
+      const album = 'Good Life [Digital Single]';
+      const single = 20200911;
+      const tourEdition = 2112442283;
+      const compilation = 26795032;
+      const longCutCopy = 1842153767;
+      searchTracks = [
+        for (final (id, release, duration) in [
+          (compilation, "Now That's What I Call Music! 39", 254120),
+          (1362820905, 'Waking Up', 253080),
+          (tourEdition, 'The Artificial Paradise Tour 中国巡演特别版', 255693),
+          (longCutCopy, 'Rainy Day Chill', 255693),
+          (40028277, 'Waking Up (Deluxe Version)', 252373),
+          (single, album, 245000),
+        ])
+          {
+            ...track(id, title, artist, album: release, durationMs: duration),
+            'ar': [
+              {'id': 98105, 'name': artist},
+            ],
+            'cp': 7003,
+          },
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {
+        single: 5732,
+        tourEdition: 82,
+        compilation: 24,
+        longCutCopy: 3,
+      };
+
+      for (final (duration, expected) in [
+        ('255', tourEdition),
+        ('255.693', tourEdition),
+        ('245', single),
+      ]) {
+        upstreamRequests.clear();
+        final response = await service.primuse(
+          request({
+            'title': title,
+            'artist': artist,
+            'album': album,
+            'duration': duration,
+          }),
+        );
+        expect(
+          jsonDecode(await response.readAsString())['total'],
+          commentTotals[expected],
+        );
+        final commentIds = upstreamRequests
+            .where((uri) => uri.path == '/comment/new')
+            .map((uri) => uri.queryParameters['id']);
+        expect(commentIds.last, '$expected');
+        if (expected == tourEdition) {
+          expect(commentIds, isNot(contains('$single')));
+          expect(commentIds, isNot(contains('$compilation')));
+        }
+      }
+    },
+  );
+
+  test(
+    'reports no recording for I Like Me Better at 3:45 with unmatched edition metadata',
+    () async {
+      const title = 'I Like Me Better';
+      const artist = 'LAUV';
+      const album = 'The Opening Party Mix: Feel Good Vibes Vol. 2';
+      searchTracks = [
+        for (final (id, name, release, duration) in [
+          (563999348, title, 'I met you when I was 18. (the playlist)', 197436),
+          (479223413, title, title, 197436),
+          (518077192, '$title (ZOOMZE Remix)', '$title (ZOOMZE Remix)', 229642),
+          (
+            554056805,
+            '$title (Cibbs&Len.C Remix)',
+            '$title (Cibbs&Len.C Remix)',
+            225638,
+          ),
+        ])
+          {
+            ...track(id, name, artist, album: release, durationMs: duration),
+            'ar': id == 554056805
+                ? [
+                    {'id': 12316462, 'name': 'Cibbs'},
+                    {'id': 13795778, 'name': '十二Lenc'},
+                    {'id': 0, 'name': 'Lauv'},
+                  ]
+                : [
+                    {'id': 1057226, 'name': artist},
+                  ],
+            'cp': 1416512,
+          },
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {
+        563999348: 500,
+        479223413: 32164,
+        518077192: 100000,
+        554056805: 100000,
+      };
+      for (final duration in ['225', '225.638']) {
+        upstreamRequests.clear();
+        final response = await service.primuse(
+          request({
+            'title': title,
+            'artist': artist,
+            'album': album,
+            'duration': duration,
+          }),
+        );
+        expect(jsonDecode(await response.readAsString()), noMatch);
+        expect(
+          upstreamRequests.where((uri) => uri.path == '/comment/new'),
+          isEmpty,
+        );
+      }
+      upstreamRequests.clear();
+      final original = await service.primuse(
+        request({
+          'title': title,
+          'artist': artist,
+          'album': album,
+          'duration': '197',
+        }),
+      );
+      expect(jsonDecode(await original.readAsString())['total'], 32164);
+      expect(upstreamRequests.last.queryParameters['id'], '479223413');
+    },
+  );
+
+  test(
+    'keeps recordings ambiguous when both groups match the reported length',
+    () async {
+      const title = 'Signal';
+      const artist = 'Artist';
+      const single = 'Signal [Digital Single]';
+      searchTracks = [
+        for (final (id, album, duration, position) in [
+          (174, single, 245000, 1),
+          (175, 'First Record', 255100, 4),
+          (176, 'First Record', 255600, 9),
+        ])
+          {
+            ...track(id, title, artist, album: album, durationMs: duration),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': 7003,
+            'cd': '1',
+            'no': position,
+          },
+      ];
+      final response = await service.primuse(
+        request({
+          'title': title,
+          'artist': artist,
+          'album': single,
+          'duration': '255',
+        }),
+      );
+      expect(jsonDecode(await response.readAsString()), noMatch);
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/comment/new'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'prefers the more popular catalog entry for the same recording',
     () async {
       const original = 30284665;
@@ -624,6 +1063,8 @@ void main() {
       // different encode to compete on actual comment totals.
       detailTracks[0] = detail(duplicate, 75347675, 10, 26000000);
       commentTotals = {original: 4, duplicate: 90};
+      service.close();
+      service = GetCommentList(config);
       upstreamRequests.clear();
       final resolved = await service.primuse(
         request({...query, 'duration': '210'}),
@@ -725,6 +1166,10 @@ void main() {
         for (final item in searchTracks)
           {...item, 'pop': item['id'] == 26349642 ? 100 : 25},
       ];
+      catalogArtists = [
+        {'id': 90513, 'name': artist},
+      ];
+      artistTracks = [albumVersion];
       final query = {'title': 'Get Lucky', 'artist': artist};
       for (final duration in [null, '369', '248']) {
         upstreamRequests.clear();
@@ -871,6 +1316,145 @@ void main() {
   );
 
   test(
+    'ranks a solo recording above a partial credit and separates rerecordings',
+    () async {
+      const title = 'I Knew You Were Trouble';
+      const artist = 'Taylor Swift';
+      const rerecording = 'Red (Taylor’s Version)';
+      const original = 25648017;
+      const reRecorded = 1891454316;
+      const alternate = 485070405;
+      Map<String, Object?> entry(
+        int id,
+        String name,
+        String album,
+        int durationMs,
+        int rightsHolder, {
+        bool partialCredit = false,
+      }) => {
+        ...track(id, name, artist, album: album, durationMs: durationMs),
+        'ar': [
+          {'id': 44266, 'name': artist},
+          if (partialCredit) {'id': 1277771, 'name': 'Loreen Harris'},
+        ],
+        'cp': rightsHolder,
+      };
+      searchTracks = [
+        entry(
+          alternate,
+          title,
+          'We Are Never Ever Getting Back Together',
+          219973,
+          1416618,
+          partialCredit: true,
+        ),
+        entry(original, '$title.', '$title.', 219720, 7003),
+        entry(
+          reRecorded,
+          '$title (Taylor\'s Version)',
+          rerecording,
+          219762,
+          7003,
+        ),
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {alternate: 100000, original: 33000, reRecorded: 2300};
+      for (final (name, album, id) in [
+        (title, null, original),
+        (title, rerecording, reRecorded),
+        ("$title (Taylor's Version)", null, reRecorded),
+      ]) {
+        upstreamRequests.clear();
+        final result = await service.primuse(
+          request({
+            'title': name,
+            'artist': artist,
+            'duration': '219',
+            'album': ?album,
+          }),
+        );
+        expect(
+          jsonDecode(await result.readAsString())['total'],
+          commentTotals[id],
+        );
+        final ids = upstreamRequests
+            .where((uri) => uri.path == '/comment/new')
+            .map((uri) => uri.queryParameters['id']);
+        expect(ids, ['$id']);
+      }
+    },
+  );
+
+  test(
+    'matches an explicit single and closely matching compilation copies without a duration',
+    () async {
+      const title = 'Rolling in the Deep';
+      const artist = 'Adele';
+      const single = 16435051;
+      const studioAlbum = 2116996;
+      const compilation = 26491557;
+      const live = 23705298;
+      const karaoke = 486958529;
+      Map<String, Object?> entry(
+        int id,
+        String album,
+        int durationMs,
+        int rightsHolder,
+        int popularity,
+      ) => {
+        ...track(id, title, artist, album: album, durationMs: durationMs),
+        'ar': [
+          {'id': 46487, 'name': artist},
+          if (id == karaoke) {'id': 12750694, 'name': 'Karaoke Top Hit Crew'},
+        ],
+        'cp': rightsHolder,
+        'pop': popularity,
+      };
+      searchTracks = [
+        entry(compilation, "Now That's What I Call 30 Years", 228293, 0, 95),
+        entry(live, "BBC Radio 1's Live Lounge Volume 6", 228000, 5003, 65),
+        entry(karaoke, title, 227082, 1416618, 10),
+        entry(single, title, 228093, 390012, 100),
+        entry(studioAlbum, '21', 228093, 390012, 100),
+      ];
+      detailTracks = searchTracks;
+      commentTotals = {
+        single: 59700,
+        studioAlbum: 4100,
+        compilation: 30,
+        live: 80000,
+        karaoke: 90000,
+      };
+      for (final (album, duration, id) in [
+        (null, null, single),
+        ('$title (Explicit)', null, single),
+        ('$title (Explicit)', '228', single),
+        ('21', '228', single),
+      ]) {
+        upstreamRequests.clear();
+        final result = await service.primuse(
+          request({
+            'title': title,
+            'artist': artist,
+            'album': ?album,
+            'duration': ?duration,
+          }),
+        );
+        expect(
+          jsonDecode(await result.readAsString())['total'],
+          commentTotals[id],
+        );
+        final ids = upstreamRequests
+            .where((uri) => uri.path == '/comment/new')
+            .map((uri) => uri.queryParameters['id']);
+        expect(ids.last, '$id');
+        expect(ids, isNot(anyOf(contains('$live'), contains('$karaoke'))));
+        if (album == null) expect(ids, contains('$compilation'));
+      }
+    },
+  );
+
+  test(
     'allows an official single to omit an additional credited guest',
     () async {
       searchTracks = [
@@ -913,6 +1497,277 @@ void main() {
         }),
       );
       expect(upstreamRequests.last.queryParameters['id'], '26217522');
+    },
+  );
+
+  test('requires independent evidence to relax an unfamiliar suffix', () async {
+    const title = 'Silver Light';
+    const album = 'After Hours';
+    const artist = 'Artist';
+    searchTracks = [
+      track(80, title, artist, album: album, durationMs: 201000),
+      track(
+        81,
+        '$title [Anniversary Session]',
+        artist,
+        album: album,
+        durationMs: 201000,
+      ),
+    ];
+    commentTotals = {80: 9, 81: 1000};
+
+    for (final (name, release, length, id) in [
+      ('$title [Archival Transfer]', album, '201', '80'),
+      (title, '$album - Archive Pressing', '201', '80'),
+      ('$title [Archival Transfer]', album, null, null),
+      ('$title [Anniversary Session]', album, '201', '81'),
+    ]) {
+      upstreamRequests.clear();
+      final response = await service.primuse(
+        request({
+          'title': name,
+          'artist': artist,
+          'album': release,
+          'duration': ?length,
+        }),
+      );
+      final ids = upstreamRequests
+          .where((uri) => uri.path == '/comment/new')
+          .map((uri) => uri.queryParameters['id']);
+      if (id == null) {
+        expect(jsonDecode(await response.readAsString()), noMatch);
+        expect(ids, isEmpty);
+      } else {
+        expect(ids, [id]);
+      }
+    }
+  });
+
+  test(
+    'keeps opposing content ratings and stacked recording tags distinct',
+    () async {
+      const title = 'Silver Light';
+      const artist = 'Artist';
+      const album = 'After Hours';
+      const live = '$title (Live at Seoul)';
+      searchTracks = [
+        for (final (id, name) in [
+          (82, '$title [Clean Edit]'),
+          (83, '$title (Explicit Lyrics)'),
+          (84, '$live [Clean]'),
+          (85, '$live [Uncensored Version]'),
+        ])
+          {
+            ...track(id, name, artist, album: album, durationMs: 201000),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': 7001,
+          },
+      ];
+      commentTotals = {82: 4, 83: 500, 84: 2, 85: 800};
+      for (final (name, release, id) in [
+        (title, '$album (Clean Version)', '82'),
+        (title, '$album (Explicit)', '83'),
+        ('$live - Clean', album, '84'),
+        ('$live [Explicit]', album, '85'),
+      ]) {
+        upstreamRequests.clear();
+        await service.primuse(
+          request({
+            'title': name,
+            'artist': artist,
+            'album': release,
+            'duration': '201',
+          }),
+        );
+        expect(
+          upstreamRequests
+              .where((uri) => uri.path == '/comment/new')
+              .map((uri) => uri.queryParameters['id']),
+          [id],
+        );
+      }
+    },
+  );
+
+  test(
+    'normalizes version synonyms and chooses comments within that version',
+    () async {
+      const title = 'Silver Light';
+      const artist = 'Artist';
+      searchTracks = [
+        for (final (id, label, album) in [
+          (191, 'Acoustic', 'First Record'),
+          (192, 'Unplugged', 'Acoustic Collection'),
+          (193, '不插电', 'Unplugged Sessions'),
+          (194, 'Tokyo Remix', 'Remixes'),
+        ])
+          {
+            ...track(
+              id,
+              '$title ($label)',
+              artist,
+              album: album,
+              durationMs: 201000,
+            ),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': 7003,
+          },
+      ];
+      commentTotals = {191: 4, 192: 30, 193: 2, 194: 10000};
+      for (final label in [
+        'Acoustic',
+        'Unplugged',
+        '不插电',
+        'アコースティック',
+        '어쿠스틱',
+      ]) {
+        upstreamRequests.clear();
+        final response = await service.primuse(
+          request({
+            'title': '$title ($label)',
+            'artist': artist,
+            'duration': '201',
+          }),
+        );
+        expect(
+          jsonDecode(await response.readAsString())['total'],
+          30,
+          reason: label,
+        );
+        expect(upstreamRequests.last.queryParameters['id'], '192');
+        expect(
+          upstreamRequests
+              .where((uri) => uri.path == '/comment/new')
+              .map((uri) => uri.queryParameters['id']),
+          isNot(contains('194')),
+        );
+      }
+    },
+  );
+
+  test(
+    'does not join conflicting recordings through a copy with missing rights',
+    () async {
+      const title = 'Blue Moon';
+      const artist = 'Artist';
+      searchTracks = [
+        for (final (id, album, rights, popularity) in [
+          (86, 'Compilation', 0, 100),
+          (87, 'First Album', 7001, 70),
+          (88, 'Second Album', 7002, 70),
+        ])
+          {
+            ...track(id, title, artist, album: album, durationMs: 201000),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': rights,
+            'pop': popularity,
+          },
+      ];
+      final response = await service.primuse(
+        request({'title': title, 'artist': artist}),
+      );
+      expect(jsonDecode(await response.readAsString()), noMatch);
+      expect(
+        upstreamRequests.where((uri) => uri.path == '/comment/new'),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'uses an exact qualified release over a different qualified release',
+    () async {
+      const title = 'Silver Light';
+      const artist = 'Artist';
+      const release = 'After Hours [Archive Transfer]';
+      searchTracks = [
+        for (final (id, album) in [
+          (93, release),
+          (94, 'After Hours [Original Take]'),
+          (95, 'After Hours'),
+        ])
+          {
+            ...track(id, title, artist, album: album, durationMs: 201000),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': 7001,
+          },
+      ];
+      commentTotals = {93: 9, 94: 1000, 95: 1};
+      final response = await service.primuse(
+        request({
+          'title': title,
+          'artist': artist,
+          'album': release,
+          'duration': '201',
+        }),
+      );
+      expect(jsonDecode(await response.readAsString())['total'], 9);
+      final ids = upstreamRequests
+          .where((uri) => uri.path == '/comment/new')
+          .map((uri) => uri.queryParameters['id']);
+      expect(ids, isNot(contains('94')));
+      expect(ids.last, '93');
+    },
+  );
+
+  test(
+    'reserves detail slots for distinct recordings before additional copies',
+    () async {
+      const title = 'Orbit';
+      const artist = 'Artist';
+      const wantedId = 90;
+      final otherCopies = [
+        for (var id = 100; id < 130; id++)
+          {
+            ...track(
+              id,
+              title,
+              artist,
+              album: 'Compilation $id',
+              durationMs: 210000,
+            ),
+            'ar': [
+              {'id': 4, 'name': artist},
+            ],
+            'cp': 7001,
+          },
+      ];
+      final alternateTitle = track(
+        wantedId,
+        'Alternate Title',
+        artist,
+        album: 'First Record',
+        durationMs: 200000,
+      );
+      searchTracks = [...otherCopies, alternateTitle];
+      detailTracks = [
+        {
+          ...alternateTitle,
+          'alia': [title],
+        },
+      ];
+      final response = await service.primuse(
+        request({
+          'title': title,
+          'artist': artist,
+          'album': 'First Record',
+          'duration': '200',
+        }),
+      );
+      expect(jsonDecode(await response.readAsString())['comments'], [comment]);
+      final details = upstreamRequests.firstWhere(
+        (uri) => uri.path == '/song/detail',
+      );
+      expect(details.queryParameters['ids']!.split(','), contains('$wantedId'));
+      expect(upstreamRequests.last.queryParameters['id'], '$wantedId');
     },
   );
 

@@ -10,6 +10,8 @@ import 'https_utils.dart';
 
 part 'song_matcher.dart';
 
+typedef _CommentCount = ({int? total, bool hasComments});
+
 typedef SongQuery = ({
   String title,
   String artist,
@@ -78,6 +80,7 @@ class SongLookup {
   final SongAliases aliases;
   final _cache = <SongQuery, ({int id, DateTime expires})>{};
   final _pending = <SongQuery, Future<int?>>{};
+  final _commentCounts = <int, ({_CommentCount count, DateTime expires})>{};
   static const _lookupBudget = Duration(seconds: 6);
 
   Future<int?> find(SongQuery query) async {
@@ -126,8 +129,7 @@ class SongLookup {
         .map((entry) => entry.key)
         .toList();
     final initial = matcher.best(tracks.values);
-    if (initial != null &&
-        initial.confident &&
+    if (initial.confident &&
         aliasIds.every((id) => id == initial.candidates.first.track.id)) {
       return initial.candidates.first.track.id;
     }
@@ -135,6 +137,7 @@ class SongLookup {
     // Search again with a different script, or just the title if the incoming
     // artist name may itself be an alias. Keep fallback requests bounded.
     final radioSearch = matcher.radioSearchUseful(tracks.values);
+    final relaxedTitle = matcher.relaxedSearchTitle;
     final cloudKeywords = {
       keywords,
       matcher.searchTitle,
@@ -143,6 +146,7 @@ class SongLookup {
         '${matcher.searchTitle} ${matcher.leadArtist}',
       ?matcher.creditSearchKeywords,
       if (radioSearch) matcher.radioKeywords,
+      if (relaxedTitle != null) '$relaxedTitle ${query.artist}'.trim(),
     };
     final cloudResults = await Future.wait([
       for (final key in cloudKeywords) _search('/cloudsearch', key, elapsed),
@@ -161,9 +165,8 @@ class SongLookup {
     }
 
     var match = matcher.best(tracks.values);
-    if (match != null &&
-        match.confident &&
-        aliasIds.every((id) => id == match!.candidates.first.track.id)) {
+    if (match.confident &&
+        aliasIds.every((id) => id == match.candidates.first.track.id)) {
       return match.candidates.first.track.id;
     }
 
@@ -176,13 +179,9 @@ class SongLookup {
       catalog = _catalog(query, matcher.catalogArtist, elapsed);
     }
 
-    final ranked = [
-      for (final track in tracks.values)
-        (id: track.id, priority: matcher.detailPriority(track)),
-    ]..sort((a, b) => b.priority.compareTo(a.priority));
     final detailIds = {
       ...aliasIds,
-      ...ranked.map((track) => track.id),
+      ...matcher.detailOrder(tracks.values),
     }.take(24).toList();
     for (var offset = 0; offset < detailIds.length; offset += 12) {
       final batch = detailIds.skip(offset).take(12);
@@ -197,14 +196,14 @@ class SongLookup {
           ifAbsent: () => track,
         );
       }
-      match = matcher.best(tracks.values, allowCatalogPreference: true);
-      if (match != null && match.confident && catalog == null) {
+      match = matcher.best(tracks.values);
+      if (match.confident && catalog == null) {
         return match.candidates.first.track.id;
       }
     }
 
     if (catalog != null ||
-        (match == null && matcher.catalogArtist.isNotEmpty)) {
+        (match.needsCatalog && matcher.catalogArtist.isNotEmpty)) {
       final recovered =
           await (catalog ?? _catalog(query, matcher.catalogArtist, elapsed));
       for (final track in recovered.tracks) {
@@ -215,17 +214,53 @@ class SongLookup {
         );
       }
       matcher.resolvedArtist = recovered.artistId;
+      matcher.catalogTracks.addAll(recovered.tracks.map((track) => track.id));
+      upstreamIncomplete |= recovered.incomplete;
+    }
+    match = matcher.best(tracks.values, allowCatalogPreference: true);
+    // The requested album can point to a different recording. If several
+    // length-matched studio editions remain, look up the artist's main entry.
+    final artistId = matcher.resolvedArtist;
+    if (artistId != null &&
+        match.reason == 'ambiguous_recording' &&
+        match.leaders.every((candidate) => candidate.albumVersionFallback)) {
+      final recovered = await _artistCatalog(artistId, elapsed, query);
+      for (final track in recovered.tracks) {
+        tracks.update(
+          track.id,
+          (old) => old.withDetails(track),
+          ifAbsent: () => track,
+        );
+      }
+      matcher.catalogTracks.addAll(recovered.tracks.map((track) => track.id));
       upstreamIncomplete |= recovered.incomplete;
       match = matcher.best(tracks.values, allowCatalogPreference: true);
     }
-    if (match == null && upstreamIncomplete) {
+    if (match.candidates.isEmpty && upstreamIncomplete) {
       throw const FormatException('Upstream lookup did not finish');
     }
-    if (match == null) {
-      print('Comment lookup: ${matcher.rejectionReason(tracks.values)}');
+    if (match.candidates.isEmpty) {
+      final summary = match.leaders
+          .map((candidate) {
+            final length =
+                candidate.durationDifference?.toStringAsFixed(2) ?? '-';
+            return '${candidate.track.id}:'
+                '${candidate.score.toStringAsFixed(1)}'
+                '/title=${candidate.title.toStringAsFixed(2)}'
+                '/artist=${candidate.artist.toStringAsFixed(2)}'
+                '/album=${candidate.album}/duration_gap=$length';
+          })
+          .join(',');
+      print(
+        'Comment lookup: ${match.reason}${summary.isEmpty ? '' : ' candidates=$summary'}',
+      );
       return null;
     }
-    return _chooseCommentSource(match.candidates, elapsed);
+    final commentSource = await _chooseCommentSource(match.candidates, elapsed);
+    if (match.reason != 'matched') {
+      print('Comment lookup: ${match.reason} id=$commentSource');
+    }
+    return commentSource;
   }
 
   Future<int> _chooseCommentSource(
@@ -234,23 +269,34 @@ class SongLookup {
   ) async {
     final first = candidates.first.track.id;
     if (candidates.length == 1) return first;
-    final totals = await Future.wait([
-      for (final candidate in candidates)
-        _commentTotal(candidate.track.id, elapsed),
+    final sources = candidates.take(3).toList();
+    final counts = await Future.wait([
+      for (final candidate in sources)
+        _commentCount(candidate.track.id, elapsed),
     ]);
     var choice = 0;
     var bestTotal = 0;
-    for (var index = 0; index < totals.length; index++) {
-      final total = totals[index];
-      if (total != null && total > bestTotal) {
+    var foundComments = false;
+    for (final (index, count) in counts.indexed) {
+      // A nonempty sample without a total is useful evidence. Known positive
+      // totals take priority and timeouts leave the catalog order available.
+      final total = count?.total ?? 0;
+      final hasComments = total > 0 || (count?.hasComments ?? false);
+      if (total > bestTotal || (!foundComments && hasComments)) {
         bestTotal = total;
+        foundComments = true;
         choice = index;
       }
     }
-    return candidates[choice].track.id;
+    return sources[choice].track.id;
   }
 
-  Future<int?> _commentTotal(int id, Stopwatch elapsed) async {
+  Future<_CommentCount?> _commentCount(int id, Stopwatch elapsed) async {
+    final cached = _commentCounts.remove(id);
+    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+      _commentCounts[id] = cached;
+      return cached.count;
+    }
     final result = await _get('/comment/new', {
       'type': '0',
       'id': '$id',
@@ -264,9 +310,26 @@ class SongLookup {
     final total = rawTotal is int
         ? rawTotal
         : int.tryParse(rawTotal?.toString() ?? '');
-    if (total != null && total > 0) return total;
     final comments = data['comments'];
-    return comments is List ? comments.length : null;
+    final featured = data['hotComments'];
+    final hasComments =
+        (comments is List && comments.isNotEmpty) ||
+        (featured is List && featured.isNotEmpty);
+    final count = (
+      total: total != null && (total > 0 || (total == 0 && !hasComments))
+          ? total
+          : null,
+      hasComments: hasComments,
+    );
+    if (count.total == null && !hasComments) return null;
+    if (_commentCounts.length >= 256) {
+      _commentCounts.remove(_commentCounts.keys.first);
+    }
+    _commentCounts[id] = (
+      count: count,
+      expires: DateTime.now().add(const Duration(minutes: 5)),
+    );
+    return count;
   }
 
   Future<({List<_Track> tracks, bool incomplete, int? artistId})> _catalog(
@@ -274,10 +337,17 @@ class SongLookup {
     String lead,
     Stopwatch elapsed,
   ) async {
+    final wantedAlbum = _Title(_albumText(query.album));
+    final albumKeywords = <String>{
+      if (query.album.isNotEmpty) query.album,
+      if (wantedAlbum.contentRating != null) wantedAlbum.withoutRating,
+      if (wantedAlbum.hasQualifier && wantedAlbum.version == null)
+        wantedAlbum.baseText,
+    };
     final results = await Future.wait([
       _catalogSearch(lead, '100', 'artists', elapsed),
-      if (query.album.isNotEmpty)
-        _catalogSearch('${query.album} $lead', '10', 'albums', elapsed),
+      for (final album in albumKeywords)
+        _catalogSearch('$album $lead', '10', 'albums', elapsed),
     ]);
     final artistRows = results.first;
     final artist = _catalogArtist(lead, artistRows ?? []);
@@ -290,29 +360,55 @@ class SongLookup {
     }
 
     final id = artist['id'] as int;
-    if (query.album.isEmpty) {
-      final response = await _get('/artists', {'id': '$id'}, elapsed);
-      final songs = response?['hotSongs'];
-      return (
-        tracks: _tracks(songs).toList(),
-        incomplete: songs is! List,
-        artistId: id,
-      );
+    if (albumKeywords.isEmpty) {
+      return _artistCatalog(id, elapsed, query);
     }
 
-    final albumName = _Name(_albumText(query.album));
-    bool matchesAlbum(Map album) =>
-        album['id'] is int &&
-        (album['id'] as int) > 0 &&
-        albumName.bestMatch(_Track._names(album).map(_albumText)) >= 2;
-    final searchAlbums = results.last ?? [];
-    Map? album = searchAlbums.where(matchesAlbum).where((row) {
-      final credits = row['artists'];
-      final main = row['artist'];
-      return (main is Map && main['id'] == id) ||
-          (credits is List &&
-              credits.whereType<Map>().any((artist) => artist['id'] == id));
-    }).firstOrNull;
+    int albumAffinity(Map album) {
+      final id = album['id'];
+      if (id is! int || id <= 0) return 0;
+      var best = 0;
+      for (final name in _Track._names(album)) {
+        final title = _Title(_albumText(name));
+        if (wantedAlbum.ratingConflictsWith(title)) {
+          continue;
+        }
+        if (wantedAlbum.complete.matches(title.complete) >= 2) return 3;
+        if (wantedAlbum.version != title.version) continue;
+        final strength = wantedAlbum.name.matches(title.name) >= 2
+            ? 2
+            : wantedAlbum.canCompareBase(title)
+            ? 1
+            : 0;
+        best = math.max(best, strength);
+      }
+      return best;
+    }
+
+    Map? preferredAlbum(Iterable<Map> albums) {
+      final best = <int, Map>{};
+      var strength = 0;
+      for (final album in albums) {
+        final affinity = albumAffinity(album);
+        if (affinity == 0 || affinity < strength) continue;
+        if (affinity > strength) best.clear();
+        best[album['id'] as int] = album;
+        strength = affinity;
+      }
+      if (strength == 1 && best.length > 1) return null;
+      return best.values.firstOrNull;
+    }
+
+    final searchAlbums = results.skip(1).nonNulls.expand((page) => page);
+    Map? album = preferredAlbum(
+      searchAlbums.where((row) {
+        final credits = row['artists'];
+        final main = row['artist'];
+        return (main is Map && main['id'] == id) ||
+            (credits is List &&
+                credits.whereType<Map>().any((artist) => artist['id'] == id));
+      }),
+    );
     if (album == null) {
       final response = await _get('/artist/album', {
         'id': '$id',
@@ -322,10 +418,10 @@ class SongLookup {
       if (albums is! List) {
         return (tracks: <_Track>[], incomplete: true, artistId: id);
       }
-      album = albums.whereType<Map>().where(matchesAlbum).firstOrNull;
+      album = preferredAlbum(albums.whereType<Map>());
     }
     if (album == null) {
-      return (tracks: <_Track>[], incomplete: false, artistId: id);
+      return _artistCatalog(id, elapsed, query);
     }
     final response = await _get('/album', {'id': '${album['id']}'}, elapsed);
     final songs = response?['songs'];
@@ -335,18 +431,47 @@ class SongLookup {
     return (
       tracks: _tracks([
         for (final song in songs.whereType<Map>())
-          if (song['al'] == null && song['album'] == null)
-            {...song, 'al': album}
-          else
-            song,
+          {
+            ...song,
+            'al': {
+              ...album,
+              if (response?['album'] case final Map data) ...data,
+              if ((song['al'] ?? song['album']) case final Map data) ...data,
+            },
+          },
       ]).toList(),
       incomplete: false,
       artistId: id,
     );
   }
 
+  Future<({List<_Track> tracks, bool incomplete, int? artistId})>
+  _artistCatalog(int artistId, Stopwatch elapsed, SongQuery query) async {
+    final response = await _get('/artists', {'id': '$artistId'}, elapsed);
+    final songs = response?['hotSongs'];
+    final tracks = _tracks(songs).toList();
+    final matcher = _Matcher(query)..resolvedArtist = artistId;
+    var incomplete = songs is! List;
+    if (!matcher.hasPlausibleIdentity(tracks)) {
+      final catalog = await _get('/artist/songs', {
+        'id': '$artistId',
+        'order': 'hot',
+        'limit': '100',
+        'offset': '0',
+      }, elapsed);
+      final catalogSongs = catalog?['songs'];
+      tracks.addAll(_tracks(catalogSongs));
+      incomplete |= catalogSongs is! List;
+    }
+    return (tracks: tracks, incomplete: incomplete, artistId: artistId);
+  }
+
   Map? _catalogArtist(String lead, List<Map> candidates) {
-    final name = unicode.nfkc(lead).trim().toLowerCase();
+    String primaryName(String value) =>
+        ChineseHelper.convertToSimplifiedChinese(
+          unicode.nfkc(value).trim().toLowerCase(),
+        );
+    final name = primaryName(lead);
     final valid = candidates.where(
       (artist) =>
           artist['id'] is int &&
@@ -354,13 +479,22 @@ class SongLookup {
           artist['name'] is String,
     );
     final exact = valid
-        .where(
-          (artist) =>
-              unicode.nfkc(artist['name'] as String).trim().toLowerCase() ==
-              name,
-        )
+        .where((artist) => primaryName(artist['name'] as String) == name)
         .toList();
-    if (exact.isNotEmpty) return exact.length == 1 ? exact.first : null;
+    if (exact.length == 1) return exact.single;
+    if (exact.length > 1) {
+      int musicSize(Map artist) =>
+          artist['musicSize'] is int ? artist['musicSize'] as int : 0;
+      exact.sort((a, b) => musicSize(b).compareTo(musicSize(a)));
+      final leading = exact.first;
+      final albums = leading['albumSize'];
+      return musicSize(leading) >= 20 &&
+              albums is int &&
+              albums >= 3 &&
+              musicSize(leading) >= math.max(1, musicSize(exact[1])) * 10
+          ? leading
+          : null;
+    }
     final normalized = _Name(lead);
     final matching = valid
         .where(
@@ -478,6 +612,9 @@ class _Track {
     this.releaseSlot,
     this.artistIds,
     this.hasArtistIds,
+    this.artistCreditCount,
+    this.studioRelease,
+    this.liveRelease,
   );
 
   final int id;
@@ -492,8 +629,27 @@ class _Track {
   final _ReleaseSlot? releaseSlot;
   final Set<int> artistIds;
   final bool hasArtistIds;
+  final int artistCreditCount;
+  final bool studioRelease;
+  final bool liveRelease;
   late final titleInfo = titles.map(_Title.new).toList();
-  late final albumInfo = _Title(albums.firstOrNull ?? '');
+  late final albumTitles = albums
+      .map((name) => _Title(_albumText(name)))
+      .toList();
+  late final albumInfo = albumTitles.firstOrNull ?? _Title('');
+  late final rating = titleInfo.first.contentRating ?? albumInfo.contentRating;
+  late final version =
+      titleInfo.first.version ??
+      _albumVersion(albums.firstOrNull ?? '', albumInfo) ??
+      (liveRelease ? _Version.live : null);
+  late final liveLocation =
+      titleInfo.first.liveLocation ??
+      albumInfo.liveLocation ??
+      _location(albumInfo.baseText);
+  late final liveYear =
+      titleInfo.first.year ??
+      albumInfo.year ??
+      _year.firstMatch(albumInfo.baseText)?[0];
   late final artistNames = artists
       .expand(_artistNames)
       .expand(_artistCreditForms)
@@ -522,6 +678,13 @@ class _Track {
     final identity = _identity(name, artists);
     final audio = _audioSignature(song);
     final rightsHolder = song['cp'] ?? song['copyrightId'];
+    final album = song['al'] ?? song['album'];
+    final releaseType = album is Map
+        ? album['type']?.toString().trim().toLowerCase()
+        : null;
+    final releaseSubtype = album is Map
+        ? album['subType']?.toString().trim().toLowerCase()
+        : null;
     return _Track(
       id,
       {name, ..._names(song), ...?aliases?.titles},
@@ -529,7 +692,7 @@ class _Track {
         for (final artist in creditedArtists) ..._names(artist),
         ...?aliases?.artists,
       },
-      {..._names(song['al'] ?? song['album']), ...?aliases?.albums},
+      {..._names(album), ...?aliases?.albums},
       duration == null ? null : duration / 1000,
       duration != null && identity != null && audio != null
           ? (identity: identity, durationMs: duration, audio: audio)
@@ -544,6 +707,15 @@ class _Track {
           .where((id) => id > 0)
           .toSet(),
       artists.any((artist) => artist['id'] is int),
+      creditedArtists
+          .map((artist) => artist['id'] ?? artist['name'])
+          .whereType<Object>()
+          .toSet()
+          .length,
+      const {'ep', 'single', '单曲', 'ep/single'}.contains(releaseType) ||
+          const {'studio', 'studio album', '录音室版'}.contains(releaseSubtype),
+      releaseSubtype != null &&
+          _versionLabel(releaseSubtype)?.kind == _Version.live,
     );
   }
 
@@ -635,5 +807,10 @@ class _Track {
     detail.releaseSlot ?? releaseSlot,
     detail.hasArtistIds ? detail.artistIds : artistIds,
     detail.hasArtistIds || hasArtistIds,
+    detail.hasArtistIds
+        ? detail.artistCreditCount
+        : math.max(artistCreditCount, detail.artistCreditCount),
+    detail.studioRelease || studioRelease,
+    detail.liveRelease || liveRelease,
   );
 }
