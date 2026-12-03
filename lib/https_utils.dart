@@ -4,10 +4,22 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 class HttpsUtils {
-  final Map<String, String> _headers = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'};
+  HttpsUtils({http.Client? client}) : _client = client;
+
+  final http.Client? _client;
+  final Map<String, String> _headers = {
+    'User-Agent':
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  };
 
   /// GET
-  Future<XResponse> get({required String host, Map<String, dynamic> params = const {}, Map<String, String>? header, int timeout = 30, bool isBinary = false}) async {
+  Future<XResponse> get({
+    required String host,
+    Map<String, dynamic> params = const {},
+    Map<String, String>? header,
+    Duration timeout = const Duration(seconds: 30),
+    bool isBinary = false,
+  }) async {
     if (host.isEmpty) {
       return XResponse(code: 400);
     }
@@ -19,10 +31,26 @@ class HttpsUtils {
       host += host.contains('?') ? '&$query' : '?$query';
     }
 
-    final client = http.Client();
+    final client = _client ?? http.Client();
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      'GET',
+      Uri.parse(host),
+      abortTrigger: abort.future,
+    );
+    request.headers.addAll(headers);
 
     try {
-      final response = await client.get(Uri.parse(host), headers: headers).timeout(Duration(seconds: timeout));
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(
+            timeout,
+            onTimeout: () {
+              abort.complete();
+              throw TimeoutException('Upstream request timed out', timeout);
+            },
+          );
 
       final statusCode = response.statusCode;
 
@@ -30,7 +58,9 @@ class HttpsUtils {
         return XResponse(body: response.bodyBytes, code: statusCode);
       }
 
-      final bodyRaw = const Utf8Decoder().convert(response.bodyBytes);
+      final bodyRaw = const Utf8Decoder()
+          .convert(response.bodyBytes)
+          .trimLeft();
 
       if (statusCode >= 200 && statusCode < 300) {
         dynamic body;
@@ -49,12 +79,14 @@ class HttpsUtils {
       }
 
       return XResponse(code: statusCode);
+    } on http.ClientException {
+      return XResponse(code: 502);
     } on SocketException {
       return XResponse(code: 502);
     } on TimeoutException {
       return XResponse(code: 504);
     } finally {
-      client.close();
+      if (_client == null) client.close();
     }
   }
 }
@@ -76,10 +108,15 @@ class XResponse {
     504: 'Gateway Timeout',
   };
 
-  XResponse({this.body = const {}, this.code = 501, String? msg}) : msg = msg ?? (_httpStatusCode[code] ?? 'HTTP $code');
+  XResponse({this.body = const {}, this.code = 501, String? msg})
+    : msg = msg ?? (_httpStatusCode[code] ?? 'HTTP $code');
 
   factory XResponse.fromJson(Map<String, dynamic> json) {
-    return XResponse(body: json['body'], code: json['code'] ?? 501, msg: json['msg']);
+    return XResponse(
+      body: json['body'],
+      code: json['code'] ?? 501,
+      msg: json['msg'],
+    );
   }
 
   Map<String, dynamic> toJson() => {'body': body, 'code': code, 'msg': msg};

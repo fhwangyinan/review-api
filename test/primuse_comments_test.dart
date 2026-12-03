@@ -15,9 +15,12 @@ void main() {
   late List<Uri> upstreamRequests;
   late Map<String, Object?> commentPage;
   late int commentStatus;
+  late int detailStatus;
   late List<Map<String, Object?>> searchTracks;
   late List<Map<String, Object?>> cloudTracks;
+  late List<Map<String, Object?>> radioTracks;
   late List<Map<String, Object?>> detailTracks;
+  late Set<int> upstreamConnections;
 
   const comment = {
     'commentId': 42,
@@ -60,11 +63,13 @@ void main() {
     );
     service = GetCommentList(config);
     upstreamRequests = [];
+    upstreamConnections = {};
     searchTracks = [
       track(4, '晴天', '其他人', album: '另一张专辑'),
       track(8, '晴天', '周杰伦', album: '叶惠美'),
     ];
     cloudTracks = [];
+    radioTracks = [];
     detailTracks = [];
     commentPage = {
       'comments': [comment],
@@ -72,8 +77,10 @@ void main() {
       'hasMore': true,
     };
     commentStatus = 200;
+    detailStatus = 200;
     upstream.listen((incoming) async {
       upstreamRequests.add(incoming.uri);
+      upstreamConnections.add(incoming.connectionInfo!.remotePort);
       final response = incoming.response;
       response.headers.contentType = ContentType.json;
       if (incoming.uri.path == '/search' ||
@@ -82,17 +89,24 @@ void main() {
           jsonEncode({
             'code': 200,
             'result': {
-              'songs': incoming.uri.path == '/search'
-                  ? searchTracks
-                  : cloudTracks,
+              'songs': switch (incoming.uri.path) {
+                '/search' => searchTracks,
+                _
+                    when incoming.uri.queryParameters['keywords']!.contains(
+                      '(Radio Edit)',
+                    ) =>
+                  radioTracks,
+                _ => cloudTracks,
+              },
             },
           }),
         );
       } else if (incoming.uri.path == '/song/detail') {
         final ids = incoming.uri.queryParameters['ids']!.split(',');
+        response.statusCode = detailStatus;
         response.write(
           jsonEncode({
-            'code': 200,
+            'code': detailStatus,
             'songs': detailTracks
                 .where((song) => ids.contains('${song['id']}'))
                 .toList(),
@@ -110,7 +124,10 @@ void main() {
     });
   });
 
-  tearDown(() => upstream.close(force: true));
+  tearDown(() async {
+    service.close();
+    await upstream.close(force: true);
+  });
 
   test(
     'maps Primuse hot pagination to api-enhanced and forwards comments',
@@ -139,6 +156,7 @@ void main() {
         'comments': [comment],
         'total': 95,
         'hasMore': true,
+        'nextCursor': isA<String>(),
       });
     },
   );
@@ -150,10 +168,12 @@ void main() {
       final first = await service.primuse(request(query));
       final firstPage =
           jsonDecode(await first.readAsString()) as Map<String, dynamic>;
-      expect(firstPage['nextCursor'], '1700000000123');
+      expect(firstPage['nextCursor'], startsWith('v1.'));
       expect(firstPage['hasMore'], true);
 
       searchTracks = [track(9, '晴天', '周杰伦')];
+      service.close();
+      service = GetCommentList(config);
 
       commentPage = {
         'comments': [comment],
@@ -178,6 +198,15 @@ void main() {
         'comments': [comment],
         'hasMore': false,
       });
+      final otherTrack = await service.primuse(
+        request({
+          ...query,
+          'title': '别的歌',
+          'page': '2',
+          'cursor': firstPage['nextCursor'] as String,
+        }),
+      );
+      expect(otherTrack.statusCode, 400);
     },
   );
 
@@ -185,8 +214,20 @@ void main() {
     commentPage['hotComments'] = [comment];
     final query = {'title': '晴天', 'artist': '周杰伦'};
     final first = await service.primuse(request(query));
-    expect(jsonDecode(await first.readAsString())['hotComments'], [comment]);
-    final next = await service.primuse(request({...query, 'page': '2'}));
+    final firstPage =
+        jsonDecode(await first.readAsString()) as Map<String, dynamic>;
+    expect(firstPage['hotComments'], [comment]);
+    service.close();
+    service = GetCommentList(config);
+    searchTracks = [track(9, '晴天', '周杰伦')];
+    final next = await service.primuse(
+      request({
+        ...query,
+        'page': '2',
+        'cursor': firstPage['nextCursor'] as String,
+      }),
+    );
+    expect(upstreamRequests.last.queryParameters['id'], '8');
     expect(
       jsonDecode(await next.readAsString()),
       isNot(contains('hotComments')),
@@ -479,6 +520,227 @@ void main() {
       );
       expect(detail.queryParameters['ids'], '21');
       expect(upstreamRequests.last.queryParameters['id'], '21');
+    },
+  );
+
+  test(
+    'uses the album or radio recording of Get Lucky based on duration',
+    () async {
+      const artist = 'Daft Punk';
+      final albumVersion = track(
+        26349642,
+        'Get Lucky',
+        artist,
+        album: 'Random Access Memories',
+        durationMs: 369684,
+      );
+      final compilation = track(
+        1843891457,
+        'Get Lucky',
+        artist,
+        album: 'Decade of Summer: The 10s',
+        durationMs: 369684,
+      );
+      searchTracks = [
+        track(
+          27709474,
+          'Get Lucky',
+          artist,
+          album: 'Absolute Music 73',
+          durationMs: 248000,
+        ),
+        track(
+          28936355,
+          'Get Lucky',
+          artist,
+          album: 'NBA2K14',
+          durationMs: 247026,
+        ),
+        albumVersion,
+        compilation,
+      ];
+      cloudTracks = searchTracks;
+      radioTracks = [
+        track(
+          420480815,
+          'Get Lucky (Radio Edit)',
+          artist,
+          album: 'Sunny Songs',
+          durationMs: 248476,
+        ),
+        track(
+          26217522,
+          'Get Lucky (Radio Edit)',
+          artist,
+          album: 'Get Lucky (Radio Edit)',
+          durationMs: 248430,
+        ),
+      ];
+      detailTracks = [
+        for (final item in searchTracks)
+          {...item, 'pop': item['id'] == 26349642 ? 100 : 25},
+      ];
+      final query = {'title': 'Get Lucky', 'artist': artist};
+      for (final duration in [null, '369', '248']) {
+        upstreamRequests.clear();
+        final result = await service.primuse(
+          request({...query, 'duration': ?duration}),
+        );
+        expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+        expect(
+          upstreamRequests.last.queryParameters['id'],
+          duration == '248' ? '26217522' : '26349642',
+        );
+      }
+      expect(
+        upstreamRequests.map((uri) => uri.queryParameters['keywords']),
+        contains('Get Lucky (Radio Edit) Daft Punk'),
+      );
+    },
+  );
+
+  test(
+    'rejects an explicitly different mix and recognizes common version labels',
+    () async {
+      searchTracks = [
+        track(30, 'Blue Moon (Tokyo Remix)', 'Artist', durationMs: 200000),
+        track(31, 'Blue Moon (Sped Up Version)', 'Artist', durationMs: 190000),
+        track(32, 'Blue Moon (2011 Remaster)', 'Artist', durationMs: 200000),
+      ];
+      for (final title in [
+        'Blue Moon (London Remix)',
+        'Blue Moon (2024 Remaster)',
+      ]) {
+        final result = await service.primuse(
+          request({'title': title, 'artist': 'Artist'}),
+        );
+        expect(jsonDecode(await result.readAsString()), noMatch);
+      }
+      await service.primuse(
+        request({'title': 'Blue Moon (Sped Up)', 'artist': 'Artist'}),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '31');
+    },
+  );
+
+  test(
+    'can match a trailing guest credit and a featured artist list',
+    () async {
+      searchTracks = [
+        {
+          'id': 40,
+          'name': 'Duet (feat. Guest)',
+          'ar': [
+            {'name': 'Artist'},
+            {'name': 'Guest'},
+          ],
+          'dt': 200000,
+        },
+      ];
+      await service.primuse(
+        request({
+          'title': 'Duet',
+          'artist': 'Artist feat. Guest',
+          'duration': '200',
+        }),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '40');
+    },
+  );
+
+  test(
+    'checks another detail batch and reports an unavailable detail upstream',
+    () async {
+      searchTracks = [
+        for (var id = 1; id <= 12; id++) track(id, 'Wanted', 'Other artist'),
+        track(13, 'Hidden title', 'Hidden artist'),
+      ];
+      detailTracks = [
+        {
+          'id': 13,
+          'name': 'Hidden title',
+          'alia': ['Wanted'],
+          'ar': [
+            {
+              'name': 'Hidden artist',
+              'alias': ['Wanted artist'],
+            },
+          ],
+        },
+      ];
+      final query = {'title': 'Wanted', 'artist': 'Wanted artist'};
+      final result = await service.primuse(request(query));
+      expect(jsonDecode(await result.readAsString())['comments'], [comment]);
+      final batches = upstreamRequests
+          .where((uri) => uri.path == '/song/detail')
+          .toList();
+      expect(batches, hasLength(2));
+      expect(batches.last.queryParameters['ids'], '13');
+
+      detailStatus = 503;
+      final failed = await service.primuse(
+        request({...query, 'duration': '201'}),
+      );
+      expect(failed.statusCode, 502);
+    },
+  );
+
+  test(
+    'matches duplicate lossy encodings when no lossless track is available',
+    () async {
+      Map<String, Object?> entry(int id, int popularity) => {
+        'id': id,
+        'name': 'Duplicate',
+        'ar': [
+          {'id': 2, 'name': 'Artist'},
+        ],
+        'al': {'name': 'Album'},
+        'dt': 200000,
+        'pop': popularity,
+        'h': {'size': 8000000, 'vd': -79100},
+        'm': {'size': 4500000, 'vd': -79200},
+      };
+      searchTracks = [
+        track(50, 'Duplicate', 'Artist', album: 'Album', durationMs: 200000),
+        track(51, 'Duplicate', 'Artist', album: 'Album', durationMs: 200000),
+      ];
+      detailTracks = [entry(50, 60), entry(51, 50)];
+      await service.primuse(
+        request({
+          'title': 'Duplicate',
+          'artist': 'Artist',
+          'album': 'Album',
+          'duration': '200',
+        }),
+      );
+      expect(upstreamRequests.last.queryParameters['id'], '50');
+    },
+  );
+
+  test(
+    'shares concurrent lookups and comment pages over a reusable connection',
+    () async {
+      searchTracks = [
+        track(10, '说好不哭', '周杰伦', album: '周杰伦作品', durationMs: 222000),
+      ];
+      final query = {
+        'title': '說好不哭',
+        'artist': '周杰倫',
+        'album': '周杰倫作品',
+        'duration': '222',
+      };
+      final responses = await Future.wait(
+        List.generate(8, (_) => service.primuse(request(query))),
+      );
+      expect(
+        responses.map((response) => response.statusCode),
+        everyElement(200),
+      );
+      expect(upstreamRequests.map((uri) => uri.path), [
+        '/search',
+        '/comment/new',
+      ]);
+      expect(upstreamConnections, hasLength(1));
     },
   );
 }

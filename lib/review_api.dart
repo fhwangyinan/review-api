@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import 'package:review_api/app_config.dart';
 import 'package:review_api/https_utils.dart';
 import 'package:review_api/model/songs_comment.dart';
@@ -14,9 +15,19 @@ Map<String, Object>? headers = {'Content-Type': 'application/json', 'Access-Cont
 /// http://127.0.0.1:8383/?song_name=晴天&singer_name=周杰伦&album_name=晴天
 class GetCommentList {
   final AppConfig config;
-  final SongLookup _songLookup;
-  GetCommentList(this.config, {SongAliases aliases = const SongAliases.empty()})
-    : _songLookup = SongLookup(config.wyyApiBaseUrl, aliases: aliases);
+  final _client = http.Client();
+  late final _upstream = HttpsUtils(client: _client);
+  late final SongLookup _songLookup;
+  final _pendingPages = <Uri, Future<XResponse>>{};
+
+  GetCommentList(
+    this.config, {
+    SongAliases aliases = const SongAliases.empty(),
+  }) {
+    _songLookup = SongLookup(config.wyyApiBaseUrl, _upstream, aliases: aliases);
+  }
+
+  void close() => _client.close();
 
   Future<Response> init(Request request) async {
     Map<String, dynamic> params = request.requestedUri.queryParameters;
@@ -64,15 +75,37 @@ class GetCommentList {
       return jsonResponse(400, {'error': 'cursor is required after page 1'});
     }
 
+    final SongQuery query = (
+      title: title,
+      artist: artist,
+      album: album,
+      duration: duration != null && duration.isFinite && duration > 0
+          ? duration
+          : null,
+    );
+    final scope = jsonEncode([
+      title,
+      artist,
+      album,
+      query.duration,
+      sort,
+      limit,
+    ]);
+    final pageCursor =
+        page > 1 && cursor != null && cursor.startsWith(_cursorPrefix)
+        ? _readCursor(cursor, scope, page, sort)
+        : null;
+    if (page > 1 &&
+        cursor != null &&
+        cursor.startsWith(_cursorPrefix) &&
+        pageCursor == null) {
+      return jsonResponse(400, {
+        'error': 'Invalid cursor. Reload the first page.',
+      });
+    }
+
     try {
-      final songId = await _songLookup.find((
-        title: title,
-        artist: artist,
-        album: album,
-        duration: duration != null && duration.isFinite && duration > 0
-            ? duration
-            : null,
-      ));
+      final songId = pageCursor?.id ?? await _songLookup.find(query);
       if (songId == null) {
         return jsonResponse(200, {
           'comments': [],
@@ -82,6 +115,7 @@ class GetCommentList {
       }
 
       final base = config.wyyApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+      final upstreamCursor = pageCursor?.upstream ?? cursor;
       final url = Uri.parse('$base/comment/new').replace(
         queryParameters: {
           'type': '0',
@@ -89,10 +123,15 @@ class GetCommentList {
           'sortType': sort == 'hot' ? '2' : '3',
           'pageNo': page.toString(),
           'pageSize': limit.toString(),
-          if (sort == 'latest' && page > 1) 'cursor': cursor!,
+          if (sort == 'latest' && page > 1) 'cursor': upstreamCursor!,
         },
       );
-      final response = await HttpsUtils().get(host: url.toString());
+      final response = await _fetchPage(url);
+      if (response.code == 504) {
+        return jsonResponse(504, {
+          'error': 'api-enhanced comment request timed out',
+        });
+      }
       final body = response.body;
       final data = body is Map ? body['data'] : null;
       final comments = data is Map ? data['comments'] : null;
@@ -104,25 +143,17 @@ class GetCommentList {
         throw const FormatException('Unexpected /comment/new response');
       }
 
-      // In time order, api-enhanced accepts the last comment's timestamp as
-      // the next cursor. Primuse expects that cursor as a JSON string.
       final lastComment = comments.lastOrNull;
-      final cursorValue =
-          data['cursor'] ?? (lastComment is Map ? lastComment['time'] : null);
-      final nextCursor = switch (cursorValue) {
-        String value => value.trim(),
-        int value => value.toString(),
-        _ => null,
-      };
-      final canContinueLatest =
-          nextCursor != null &&
-          nextCursor.isNotEmpty &&
-          nextCursor != '0' &&
-          nextCursor != cursor;
+      final nextUpstreamCursor =
+          _nextTimestamp(data['cursor'], upstreamCursor) ??
+          _nextTimestamp(
+            lastComment is Map ? lastComment['time'] : null,
+            upstreamCursor,
+          );
       final hasMore =
           comments.isNotEmpty &&
           data['hasMore'] == true &&
-          (sort == 'hot' || canContinueLatest);
+          (sort == 'hot' || nextUpstreamCursor != null);
 
       return jsonResponse(200, {
         'comments': comments,
@@ -130,12 +161,93 @@ class GetCommentList {
           'hotComments': data['hotComments'],
         if (data['totalCount'] != null) 'total': data['totalCount'],
         'hasMore': hasMore,
-        if (sort == 'latest' && hasMore) 'nextCursor': nextCursor,
+        if (hasMore)
+          'nextCursor': _writeCursor(
+            songId,
+            sort == 'latest' ? nextUpstreamCursor : null,
+            scope,
+            page + 1,
+          ),
       });
     } on Exception catch (error) {
-      print('Primuse comment request failed: ${error.runtimeType}');
+      final reason = error is FormatException ? error.message : error.runtimeType;
+      print('Comment request failed: $reason');
       return jsonResponse(502, {'error': 'api-enhanced request failed'});
     }
+  }
+
+  Future<XResponse> _fetchPage(Uri url) =>
+      _pendingPages.putIfAbsent(url, () async {
+        try {
+          return await _upstream.get(
+            host: url.toString(),
+            timeout: const Duration(seconds: 5),
+          );
+        } finally {
+          _pendingPages.remove(url);
+        }
+      });
+
+  static String? _nextTimestamp(Object? value, String? previous) {
+    final timestamp = switch (value) {
+      String text => text.trim(),
+      int number => number.toString(),
+      _ => null,
+    };
+    return timestamp != null &&
+            (int.tryParse(timestamp) ?? 0) > 0 &&
+            timestamp != previous
+        ? timestamp
+        : null;
+  }
+
+  static const _cursorPrefix = 'v1.';
+
+  // Bind the upstream song and timestamp to the original query without relying
+  // on the lookup cache. A public instance has no private cursor credentials.
+  String _cursorSignature(String payload, String scope) => Hmac(
+    sha256,
+    utf8.encode(
+      jsonEncode([
+        'review-api cursor v1',
+        config.username,
+        config.password,
+        config.wyyApiBaseUrl,
+      ]),
+    ),
+  ).convert(utf8.encode('$payload.$scope')).toString();
+
+  String _writeCursor(int id, String? upstream, String scope, int page) {
+    final payload = base64Url.encode(
+      utf8.encode(jsonEncode([id, upstream, page])),
+    );
+    return '$_cursorPrefix$payload.${_cursorSignature(payload, scope)}';
+  }
+
+  ({int id, String? upstream})? _readCursor(
+    String cursor,
+    String scope,
+    int page,
+    String sort,
+  ) {
+    if (cursor.length > 512) return null;
+    final parts = cursor.split('.');
+    if (parts.length != 3 || parts[2] != _cursorSignature(parts[1], scope)) {
+      return null;
+    }
+    try {
+      final fields = jsonDecode(utf8.decode(base64Url.decode(parts[1])));
+      if (fields case [int id, String? timestamp, int nextPage]) {
+        if (id > 0 &&
+            nextPage == page &&
+            (sort != 'latest' || _nextTimestamp(timestamp, null) != null)) {
+          return (id: id, upstream: timestamp);
+        }
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
   }
 
   String? authorizationError(Request request, {bool allowsBearer = false}) {
@@ -165,7 +277,7 @@ class GetCommentList {
 
     // print('Start fetching comments: $url');
 
-    final repo1 = await HttpsUtils().get(host: url);
+    final repo1 = await _upstream.get(host: url);
     List<SongsComment> commentNewList = [];
 
     if (repo1.code == 200 && repo1.body['total'] > 0 && repo1.body['hotComments'] != null) {
@@ -212,7 +324,7 @@ class GetCommentList {
     List<SongsWYY> songNewList = [];
 
     final base = config.wyyApiBaseUrl.replaceFirst(RegExp(r'/+$'), '');
-    final XResponse repo = await HttpsUtils().get(host: '$base/search?keywords=${Uri.encodeComponent(key)}', header: {'Content-Type': 'application/json'});
+    final XResponse repo = await _upstream.get(host: '$base/search?keywords=${Uri.encodeComponent(key)}', header: {'Content-Type': 'application/json'});
     final body = repo.body;
 
     if (body is Map && body['code'] == 200) {
