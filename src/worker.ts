@@ -1,34 +1,3 @@
-import { createReviewApi, type ReviewApi } from "./service.js";
-import { optionsFromEnv, type Env } from "./config.js";
-let previousKey: string | undefined, api: ReviewApi | undefined;
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    try {
-      if (!env.WYY_API_BASE_URL?.trim())
-        return Response.json(
-          {
-            error:
-              "WYY_API_BASE_URL is required. Configure an api-enhanced URL.",
-          },
-          { status: 500 },
-        );
-      const options = optionsFromEnv(env),
-        key = JSON.stringify(options);
-      if (!api || previousKey !== key) {
-        api = createReviewApi({
-          ...options,
-          log: (message) => console.log(message),
-        });
-        previousKey = key;
-      }
-      return await api.fetch(request);
-    } catch (error) {
-      console.error("Review API configuration failed");
-      return Response.json(
-        { error: "Invalid service configuration" },
-        { status: 500 },
-      );
-    }
-  },
-};
-export type { Env };
+import { createHostedHandler } from "./hosted.js";
+export default { fetch: createHostedHandler() };
+export type { Env } from "./config.js";

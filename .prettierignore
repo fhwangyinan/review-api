@@ -5,3 +5,4 @@ dist/
 node_modules/
 .container-build/
 .image-artifacts/
+.vercel/

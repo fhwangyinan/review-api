@@ -1,0 +1,211 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import entry from "../api/index.mjs";
+
+const calls = [];
+const server = createServer((request, response) => {
+  const url = new URL(request.url, "http://upstream.test");
+  calls.push(url);
+  response.setHeader("Content-Type", "application/json");
+  response.end(
+    JSON.stringify(
+      url.pathname === "/search" || url.pathname === "/cloudsearch"
+        ? {
+            code: 200,
+            result: {
+              songs: [
+                {
+                  id: 8,
+                  name: "Signal",
+                  artists: [{ id: 12, name: "Artist" }],
+                  dt: 200000,
+                },
+              ],
+            },
+          }
+        : url.pathname === "/comment/music"
+          ? {
+              code: 200,
+              total: 1,
+              hotComments: [
+                {
+                  commentId: 42,
+                  content: "[微笑]",
+                  user: { nickname: "Listener" },
+                  time: 1700000000000,
+                },
+              ],
+              comments: [],
+            }
+          : {
+              code: 200,
+              data: {
+                comments: [
+                  {
+                    commentId: 42,
+                    content: "[微笑][YYDS]",
+                    time: 1700000000000,
+                    beReplied: [{ content: "[云抱抱]" }],
+                  },
+                ],
+                totalCount: 25,
+                hasMore: true,
+              },
+            },
+    ),
+  );
+});
+const keys = [
+  "WYY_API_BASE_URL",
+  "API_USERNAME",
+  "API_PASSWORD",
+  "SONG_ALIASES_JSON",
+  "REVIEW_API_MAP_EMOJI",
+  "CURSOR_SECRET",
+];
+const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+let upstream;
+before(async () => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  upstream = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  for (const key of keys) {
+    if (previous[key] === undefined) delete process.env[key];
+    else process.env[key] = previous[key];
+  }
+  await new Promise((resolve) => server.close(resolve));
+});
+function configure(overrides = {}) {
+  for (const key of keys) delete process.env[key];
+  Object.assign(process.env, { WYY_API_BASE_URL: upstream, ...overrides });
+  calls.length = 0;
+}
+
+test("Vercel rejects missing and invalid upstream configuration without accessing a fallback", async () => {
+  for (const value of [undefined, "", "   ", "netease:direct"]) {
+    configure();
+    if (value === undefined) delete process.env.WYY_API_BASE_URL;
+    else process.env.WYY_API_BASE_URL = value;
+    const response = await entry.fetch(
+      new Request("https://review.test/comments?title=Signal"),
+    );
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.match(
+      (await response.json()).error,
+      value?.trim()
+        ? /Invalid service configuration/
+        : /WYY_API_BASE_URL is required/,
+    );
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("Vercel preserves query parameters and signed pagination across cold instances", async () => {
+  configure({ CURSOR_SECRET: "stable-test-secret" });
+  const params = new URLSearchParams({
+    title: "Signal",
+    artist: "Artist",
+    duration: "200",
+    sort: "latest",
+    limit: "5",
+  });
+  const first = await entry.fetch(
+    new Request(`https://review.test/comments?${params}`),
+  );
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  const body = await first.json();
+  assert.equal(body.comments[0].content, "🙂🏆");
+  assert.equal(body.comments[0].beReplied[0].content, "🫂");
+  assert.match(body.nextCursor, /^v1\./);
+  const { default: coldEntry } = await import(
+    `../dist/vercel.js?cold=${Date.now()}`
+  );
+  calls.length = 0;
+  params.set("page", "2");
+  params.set("cursor", body.nextCursor);
+  const next = await coldEntry.fetch(
+    new Request(`https://review.test/comments?${params}`),
+  );
+  assert.equal(next.status, 200);
+  assert.equal((await next.json()).total, 25);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].pathname, "/comment/new");
+  assert.equal(calls[0].searchParams.get("id"), "8");
+  assert.equal(calls[0].searchParams.get("cursor"), "1700000000000");
+  assert.equal(calls[0].searchParams.get("pageSize"), "5");
+});
+
+test("Vercel forwards auth, alias JSON and the disabled emoji option from the environment", async () => {
+  configure({
+    API_USERNAME: "friend",
+    API_PASSWORD: "pass",
+    REVIEW_API_MAP_EMOJI: "false",
+    SONG_ALIASES_JSON: JSON.stringify({
+      8: { titles: ["自定义歌名"], artists: ["艺人别名"] },
+    }),
+  });
+  const url =
+    "https://review.test/comments?" +
+    new URLSearchParams({
+      title: "自定义歌名",
+      artist: "艺人别名",
+      duration: "200",
+    });
+  assert.equal((await entry.fetch(new Request(url))).status, 403);
+  assert.equal(calls.length, 0);
+  const token = createHash("sha256")
+    .update("friendpass" + upstream)
+    .digest("hex");
+  const response = await entry.fetch(
+    new Request(url, { headers: { Authorization: "Bearer " + token } }),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.comments[0].content, "[微笑][YYDS]");
+  assert.equal(body.comments[0].beReplied[0].content, "[云抱抱]");
+});
+
+test("Vercel retains the legacy root interface", async () => {
+  configure();
+  const response = await entry.fetch(
+    new Request("https://review.test/?song_name=Signal&singer_name=Artist"),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.code, 200);
+  assert.equal(body.body[0].content, "🙂");
+  assert.equal(body.body[0].nick, "Listener");
+  assert.ok(calls.some((url) => url.pathname === "/comment/music"));
+});
+
+test("Vercel retains missing-parameter, preflight and unknown-route responses", async () => {
+  configure();
+  assert.equal(
+    (await entry.fetch(new Request("https://review.test/comments"))).status,
+    400,
+  );
+  const preflight = await entry.fetch(
+    new Request("https://review.test/comments", { method: "OPTIONS" }),
+  );
+  assert.equal(preflight.status, 200);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+  const missing = await entry.fetch(new Request("https://review.test/missing"));
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), "Page not found");
+  assert.equal(
+    (
+      await entry.fetch(
+        new Request("https://review.test/comments", { method: "POST" }),
+      )
+    ).status,
+    404,
+  );
+  assert.equal(calls.length, 0);
+});

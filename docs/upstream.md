@@ -1,6 +1,6 @@
 # 上游 API 指南
 
-[文档导航](README.md) · [Docker](docker.md) · [Cloudflare](workers.md)
+[文档导航](README.md) · [Docker](docker.md) · [Cloudflare](workers.md) · [Vercel](vercel.md)
 
 评论服务负责匹配与输出，通过上游 API 获取搜索结果、曲目详情和评论。当前配套上游为 **api-enhanced**，默认 Compose 已包含该服务；其他环境需要自行准备兼容的上游。
 
@@ -23,6 +23,7 @@
 | 默认 Docker / NAS Compose | 同一项目内部网络                | `http://api-enhanced:3000`，模板已配置 |
 | Node.js 本机运行          | 本机已启动的上游                | `http://127.0.0.1:3000`                |
 | 连接现有服务              | 从评论服务可访问的主机/域名     | `https://api.example.com`              |
+| Vercel Function           | Vercel 网络可访问的独立部署     | `https://api.example.com`              |
 | Cloudflare Workers        | Cloudflare 网络可访问的独立部署 | `https://api.example.com`              |
 
 填上游的根地址，保留自己部署所需的路径前缀，不要附加 `/search`、`/comments` 等接口路径。这个地址不是播放器连接的评论服务地址。
@@ -46,4 +47,4 @@ curl -G 'https://api.example.com/search' \
 
 ## 切换上游
 
-修改 `WYY_API_BASE_URL` 后重建容器或重新部署 Worker。启用鉴权时，令牌计算使用上游地址，切换地址后应同步重算；旧游标也应丢弃并重新获取第一页。详见 [鉴权](api.md#鉴权) 与 [配置参考](configuration.md)。
+修改 `WYY_API_BASE_URL` 后重建容器或重新部署对应的托管服务。启用鉴权时，令牌计算使用上游地址，切换地址后应同步重算；旧游标也应丢弃并重新获取第一页。详见 [鉴权](api.md#鉴权) 与 [配置参考](configuration.md)。

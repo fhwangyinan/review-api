@@ -10,3 +10,4 @@ song-aliases.json
 __pycache__/
 .container-build/
 .image-artifacts/
+.vercel/

@@ -8,7 +8,7 @@
 curl -i http://localhost:8383/comments
 ```
 
-地址换成自己的服务。未开启鉴权时 `400` / `title is required` 是正常结果；开启后无令牌是 `403` / `missing token`。这只是验证入口，不会查上游。连接被拒绝、TLS 失败、HTML 页面、代理 404 等应先排查端口、容器启动、域名和路由。Workers 未配置 `WYY_API_BASE_URL` 时会返回 HTTP `500` 和缺少上游的提示，先补齐运行时变量。
+地址换成自己的服务。未开启鉴权时 `400` / `title is required` 是正常结果；开启后无令牌是 `403` / `missing token`。这只是验证入口，不会查上游。连接被拒绝、TLS 失败、HTML 页面、代理 404 等应先排查端口、容器启动、域名和路由。Workers / Vercel 未配置 `WYY_API_BASE_URL` 时会返回 HTTP `500` 和缺少上游的提示，先补齐运行时变量。
 
 分平台操作入口见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。
 
@@ -100,3 +100,7 @@ Fork 后连接的是自己的仓库和生产分支。运行时变量与构建变
 v1.4.1 已包含镜像瘦身。若仍使用 v1.4.0 或更早版本，需要拉取新镜像并重建容器。后续主分支的 Dockerfile 改动需要正式发布后才会进入 `latest`。自行验证当前源码可以使用 `docker build --pull -t music-review-api:local .`，不要仅拉取旧版本标签。
 
 仓库显示的压缩下载大小、解压后的镜像大小、Docker 构建缓存和双服务总磁盘占用不是同一指标。拉取后还要 `up -d` 重建；旧镜像和 api-enhanced 的大小不会因评论服务瘦身自动减少。详见 [镜像体积说明](docker.md#镜像体积与本地构建)。
+
+## Vercel 部署问题
+
+导入、根目录、环境变量、路由和 Deployment Protection 相关问题见 [Vercel 教程](vercel.md#常见问题)。先区分评论项目与独立上游项目；环境变量修改后需要重新部署。

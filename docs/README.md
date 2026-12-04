@@ -14,6 +14,7 @@
 | 飞牛 fnOS          | [飞牛教程](nas/fnos.md)       | Docker 应用的 Compose 项目                 |
 | 绿联 UGOS Pro      | [绿联教程](nas/ugreen.md)     | Docker 应用的项目编排                      |
 | Cloudflare Workers | [Cloudflare 教程](workers.md) | Fork 后自动部署，连接外部上游              |
+| Vercel             | [Vercel 教程](vercel.md)      | Git 导入、Node.js Function 与外部上游      |
 | Node.js            | [Node.js 与模块](node.md)     | 源码运行、npm 附件安装、嵌入程序和本地开发 |
 | 独立上游 API       | [上游指南](upstream.md)       | 项目文档、部署方式、地址与连通性           |
 

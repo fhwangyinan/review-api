@@ -35,12 +35,13 @@
     "worker:build": "wrangler deploy --dry-run --outdir .worker-build",
     "deploy": "wrangler deploy",
     "test:worker": "npm run worker:build && node --import tsx --test test-worker/*.test.ts",
-    "format": "prettier --write src test test-worker scripts/*.mjs package.json tsconfig*.json wrangler.jsonc",
-    "validate": "npm run check && npm run format:check && npm test && npm run test:worker && npm pack --dry-run",
-    "format:check": "prettier --check src test test-worker scripts/*.mjs package.json tsconfig*.json wrangler.jsonc",
+    "format": "prettier --write src api test test-worker test-vercel scripts/*.mjs package.json tsconfig*.json wrangler.jsonc vercel.json",
+    "validate": "npm run check && npm run format:check && npm test && npm run test:worker && npm run test:vercel && npm pack --dry-run",
+    "format:check": "prettier --check src api test test-worker test-vercel scripts/*.mjs package.json tsconfig*.json wrangler.jsonc vercel.json",
     "prepack": "npm run build",
     "build:container": "node scripts/build-container.mjs",
-    "pretest": "npm run build:container"
+    "pretest": "npm run build:container",
+    "test:vercel": "npm run build && node --test test-vercel/*.test.mjs"
   },
   "dependencies": {
     "wanakana": "5.3.1"

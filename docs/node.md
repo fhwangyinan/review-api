@@ -122,6 +122,7 @@ export { default } from "music-review-api/worker";
 | `npm start`                               | 运行已构建的 Node.js 服务                                   |
 | `npm run build:container`                 | 用 esbuild 生成 `.container-build/server.mjs`，包含运行依赖 |
 | `npm test`                                | 自动生成容器包后运行匹配、接口及 Node.js 集成测试           |
+| `npm run test:vercel`                     | 构建并检查 Vercel 入口、环境变量、接口与跨实例分页          |
 | `npm run dev`                             | Wrangler 本地 Workers 运行时                                |
 | `npm run worker:build`                    | Worker 部署前的打包检查，不发布                             |
 | `npm run test:worker`                     | 构建并使用 workerd 验证 Worker 入口                         |

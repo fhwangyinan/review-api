@@ -1,4 +1,4 @@
-name: Validate TypeScript and Workers
+name: Validate TypeScript, Workers and Vercel
 on:
   push:
   pull_request:
@@ -17,6 +17,10 @@ jobs:
       - run: npm ci
       - run: npm run validate
       - run: npm audit
+      - name: Verify Vercel function with the official builder
+        run: |
+          npm install --prefix "$RUNNER_TEMP/review-vercel-tools" --ignore-scripts --no-audit --no-fund @vercel/node@36.0.0
+          node scripts/check-vercel-build.mjs "$RUNNER_TEMP/review-vercel-tools"
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Build, measure and exercise both container architectures
