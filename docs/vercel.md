@@ -117,7 +117,7 @@ Vercel 不推荐在其部署前叠加其他反向代理，原因和要求见 [�
 
 函数的内存缓存用于加速，冷启动或扩容后会重新查询上游。游标包含签名和选中的歌曲来源，同一上游与签名配置下可跨实例翻页。更换上游、鉴权或签名密钥后，重新获取第一页。
 
-评论响应设置 `Cache-Control: no-store`，不要求共享存储或数据库。Vercel 函数上限配置为 60 秒，现代 `/comments` 仍使用原有六秒搜索与回退预算；提高平台时限不会改变这个预算。实际额度、流量和执行限制以 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations) 为准。
+评论响应设置 `Cache-Control: no-store`，不要求共享存储或数据库。Vercel 函数上限配置为 60 秒，现代 `/comments` 仍使用十秒搜索与回退预算；提高平台时限不会改变这个预算。实际额度、流量和执行限制以 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations) 为准。
 
 ## 常见问题
 

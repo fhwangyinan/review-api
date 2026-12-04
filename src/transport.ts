@@ -17,7 +17,7 @@ export class DeadlineError extends Error {
 }
 export class Deadline {
   readonly end: number;
-  constructor(milliseconds = 6000) {
+  constructor(milliseconds = 10000) {
     this.end = performance.now() + milliseconds;
   }
   get remaining() {
