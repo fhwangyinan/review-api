@@ -124,6 +124,14 @@ test("Vercel preserves query parameters and signed pagination across cold instan
   assert.equal(body.comments[0].content, "🙂🏆");
   assert.equal(body.comments[0].beReplied[0].content, "🫂");
   assert.match(body.nextCursor, /^v1\./);
+  const warmCalls = calls.length;
+  const repeated = await entry.fetch(
+    new Request(`https://review.test/comments?${params}`),
+  );
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.headers.get("cache-control"), "no-store");
+  assert.equal((await repeated.json()).total, 25);
+  assert.equal(calls.length, warmCalls);
   const { default: coldEntry } = await import(
     `../dist/vercel.js?cold=${Date.now()}`
   );

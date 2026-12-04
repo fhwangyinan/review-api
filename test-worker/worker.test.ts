@@ -68,6 +68,13 @@ test(
       assert.equal(first.total, 95);
       assert.match(first.nextCursor, /^v1\./);
       assert.ok(calls.some((call) => call.uri === "/song/detail"));
+      const warmCalls = calls.length;
+      const repeated = await mf.dispatchFetch(
+        "https://review.test/comments?title=说明书&artist=西野加奈&duration=259.013&sort=latest",
+      );
+      assert.equal(repeated.status, 200);
+      assert.equal(((await repeated.json()) as any).total, 95);
+      assert.equal(calls.length, warmCalls);
       await mf.dispose();
       mf = new Miniflare(options());
       calls.length = 0;

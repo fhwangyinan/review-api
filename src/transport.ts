@@ -1,3 +1,5 @@
+import { UpstreamCache } from "./upstream-cache.js";
+
 export interface UpstreamResponse {
   code: number;
   body: any;
@@ -45,6 +47,7 @@ export async function within<T>(
   }
 }
 export class ApiEnhancedTransport implements Transport {
+  private readonly cache = new UpstreamCache();
   constructor(
     readonly baseUrl: string,
     readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -58,6 +61,10 @@ export class ApiEnhancedTransport implements Transport {
     params: Record<string, string>,
     signal: AbortSignal,
   ): Promise<UpstreamResponse> {
+    signal.throwIfAborted();
+    const key = this.cache.key(path, params);
+    const hit = key === undefined ? undefined : this.cache.get(key);
+    if (hit !== undefined) return hit;
     const url = new URL(this.baseUrl.replace(/\/+$/, "") + path);
     url.search = new URLSearchParams(params).toString();
     const response = await this.fetcher(url, {
@@ -71,7 +78,10 @@ export class ApiEnhancedTransport implements Transport {
     } catch {
       body = text;
     }
-    return { code: response.status, body };
+    const result = { code: response.status, body };
+    if (key !== undefined)
+      this.cache.put(key, path, params, result, text, response.headers);
+    return result;
   }
 }
 export function remember<K, V>(
