@@ -410,22 +410,9 @@ export class SongLookup {
         incomplete: false,
       };
     const tracks = [...evidence];
-    const supports = (artist: Record<string, any>, tracks: Track[]) => {
-      const matcher = new Matcher(query);
-      matcher.resolvedArtist = artist.id;
-      return tracks.some((track) => {
-        if (!track.artistIds.has(artist.id)) return false;
-        const match = matcher.score(track);
-        return (
-          match !== null &&
-          match.title >= 0.97 &&
-          match.artist >= 0.9 &&
-          (query.duration === null ||
-            (match.durationDifference ?? Infinity) <= 2)
-        );
-      });
-    };
-    const supported = candidates.filter((artist) => supports(artist, tracks));
+    const supported = candidates.filter((artist) =>
+      this.supportsArtist(query, artist.id, tracks),
+    );
     if (supported.length)
       return {
         artist: supported.length === 1 ? supported[0] : null,
@@ -455,13 +442,135 @@ export class SongLookup {
         artist: candidates[index],
         tracks: this.tracks(page?.hotSongs),
       }))
-      .filter((page) => supports(page.artist, page.tracks));
+      .filter((page) =>
+        this.supportsArtist(query, page.artist.id, page.tracks),
+      );
     const incomplete = pages.some((page) => !Array.isArray(page?.hotSongs)),
       winner = !incomplete && winners.length === 1 ? winners[0] : null;
     return {
       artist: winner?.artist ?? null,
       hotTracks: winner?.tracks ?? null,
       incomplete,
+    };
+  }
+  private supportsArtist(query: SongQuery, id: number, tracks: Track[]) {
+    const matcher = new Matcher(query);
+    matcher.resolvedArtist = id;
+    return tracks.some((track) => {
+      if (!track.artistIds.has(id)) return false;
+      const match = matcher.score(track);
+      return (
+        match !== null &&
+        match.title >= 0.97 &&
+        match.artist >= 0.9 &&
+        (query.duration === null || (match.durationDifference ?? Infinity) <= 2)
+      );
+    });
+  }
+  private albumAffinity(wanted: Title, album: Record<string, any>) {
+    if (!integer(album.id) || album.id <= 0) return 0;
+    let best = 0;
+    for (const name of names(album)) {
+      const title = new Title(albumText(name));
+      if (wanted.ratingConflictsWith(title)) continue;
+      if (wanted.complete.matches(title.complete) >= 2) return 3;
+      if (wanted.version !== title.version) continue;
+      best = Math.max(
+        best,
+        wanted.name.matches(title.name) >= 2
+          ? 2
+          : wanted.canCompareBase(title)
+            ? 1
+            : 0,
+      );
+    }
+    return best;
+  }
+  private albumArtists(album: Record<string, any>) {
+    return new Set(
+      [
+        album.artist?.id,
+        ...maps(album.artists).map((artist) => artist.id),
+      ].filter((id): id is number => integer(id) && id > 0),
+    );
+  }
+  private albumTracks(
+    album: Record<string, any>,
+    response: Record<string, any>,
+  ) {
+    return this.tracks(
+      maps(response.songs).map((song) => ({
+        ...song,
+        al: {
+          ...album,
+          ...(isMap(response.album) ? response.album : {}),
+          ...(isMap(song.al ?? song.album) ? (song.al ?? song.album) : {}),
+        },
+      })),
+    );
+  }
+  private async recoverAlbumArtist(
+    query: SongQuery,
+    candidates: Record<string, any>[],
+    albums: Record<string, any>[],
+    elapsed: Deadline,
+  ): Promise<Catalog | null> {
+    if (!query.album || candidates.length < 2) return null;
+    const wanted = new Title(albumText(query.album)),
+      releases = new Map<number, Record<string, any>>();
+    let strength = 2;
+    for (const album of albums) {
+      const affinity = this.albumAffinity(wanted, album),
+        owners = this.albumArtists(album);
+      if (
+        affinity < strength ||
+        !candidates.some((artist) => owners.has(artist.id))
+      )
+        continue;
+      if (affinity > strength) releases.clear();
+      strength = affinity;
+      releases.set(album.id, album);
+    }
+    // Do not select a winner from a truncated set of namesake releases.
+    if (!releases.size || releases.size > 3) return null;
+    const winners = new Map<number, Map<number, Track>>();
+    for (const album of releases.values()) {
+      const response = await this.get(
+        "/album",
+        { id: String(album.id) },
+        elapsed,
+      );
+      if (!Array.isArray(response?.songs))
+        return { tracks: [], incomplete: true, artistId: null };
+      const actual = isMap(response.album) ? response.album : null;
+      if (actual?.id !== undefined && actual.id !== album.id)
+        return { tracks: [], incomplete: true, artistId: null };
+      if (actual && this.albumAffinity(wanted, { ...album, ...actual }) < 2)
+        continue;
+      const owners = this.albumArtists(album),
+        confirmed = actual ? this.albumArtists(actual) : new Set<number>(),
+        songs = this.albumTracks(album, response);
+      for (const artist of candidates) {
+        if (
+          owners.has(artist.id) &&
+          (!confirmed.size || confirmed.has(artist.id)) &&
+          this.supportsArtist(query, artist.id, songs)
+        ) {
+          const tracks = winners.get(artist.id) ?? new Map<number, Track>();
+          this.merge(
+            tracks,
+            songs.filter((track) => track.artistIds.has(artist.id)),
+          );
+          winners.set(artist.id, tracks);
+        }
+      }
+    }
+    if (winners.size !== 1) return null;
+    const [id, tracks] = winners.entries().next().value!;
+    return {
+      tracks: [...tracks.values()],
+      incomplete: false,
+      artistId: id,
     };
   }
   async artistCatalog(
@@ -511,46 +620,37 @@ export class SongLookup {
       ),
     ]);
     const artistRows = results[0],
+      candidates = this.catalogArtists(lead, artistRows ?? []),
       resolved = await this.resolveCatalogArtist(
         query,
-        this.catalogArtists(lead, artistRows ?? []),
+        candidates,
         evidence.values(),
         elapsed,
       ),
       artist = resolved.artist;
-    if (!artist)
+    if (!artist) {
+      const recovered = await this.recoverAlbumArtist(
+        query,
+        candidates,
+        results.slice(1).flatMap((page) => page ?? []),
+        elapsed,
+      );
+      if (recovered) return recovered;
       return {
         tracks: [],
-        incomplete: artistRows === null || resolved.incomplete,
+        incomplete:
+          results.some((page) => page === null) || resolved.incomplete,
         artistId: null,
       };
+    }
     const id = artist.id as number;
     if (!albumKeywords.size)
       return this.artistCatalog(id, elapsed, query, resolved.hotTracks);
-    const affinity = (album: Record<string, any>) => {
-      if (!integer(album.id) || album.id <= 0) return 0;
-      let best = 0;
-      for (const name of names(album)) {
-        const title = new Title(albumText(name));
-        if (wanted.ratingConflictsWith(title)) continue;
-        if (wanted.complete.matches(title.complete) >= 2) return 3;
-        if (wanted.version !== title.version) continue;
-        best = Math.max(
-          best,
-          wanted.name.matches(title.name) >= 2
-            ? 2
-            : wanted.canCompareBase(title)
-              ? 1
-              : 0,
-        );
-      }
-      return best;
-    };
     const preferred = (albums: Record<string, any>[]) => {
       const best = new Map<number, Record<string, any>>();
       let strength = 0;
       for (const album of albums) {
-        const score = affinity(album);
+        const score = this.albumAffinity(wanted, album);
         if (score === 0 || score < strength) continue;
         if (score > strength) best.clear();
         best.set(album.id, album);
@@ -589,16 +689,7 @@ export class SongLookup {
     );
     if (!Array.isArray(response?.songs))
       return { tracks: [], incomplete: true, artistId: id };
-    const tracks = this.tracks(
-      maps(response.songs).map((song) => ({
-        ...song,
-        al: {
-          ...album,
-          ...(isMap(response.album) ? response.album : {}),
-          ...(isMap(song.al ?? song.album) ? (song.al ?? song.album) : {}),
-        },
-      })),
-    );
+    const tracks = this.albumTracks(album, response);
     return { tracks, incomplete: false, artistId: id };
   }
 }

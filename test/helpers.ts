@@ -34,7 +34,7 @@ export class FixtureTransport implements Transport {
           result:
             query.type === "100"
               ? { artists: s.catalogArtists ?? [] }
-              : { albums: [] },
+              : { albums: s.catalogAlbums ?? [] },
         },
       };
     if (path === "/search" || path === "/cloudsearch")
@@ -86,17 +86,19 @@ export class FixtureTransport implements Transport {
         code: 200,
         body: { code: 200, songs: s.artistSongTracks ?? [] },
       };
-    if (path === "/album")
+    if (path === "/album") {
+      const code = s.releaseStatuses?.[query.id] ?? 200;
       return {
-        code: 200,
+        code,
         body: {
-          code: 200,
+          code,
           songs: s.releaseTracks?.[query.id] ?? [],
           ...(s.releaseMetadata?.[query.id]
             ? { album: s.releaseMetadata[query.id] }
             : {}),
         },
       };
+    }
     if (path === "/comment/music")
       return { code: 200, body: { code: 200, total: 2, ...s.commentPage } };
     if (path === "/comment/new") {
