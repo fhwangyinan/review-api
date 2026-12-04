@@ -560,7 +560,16 @@ export class Matcher {
       a.canCompareBase(b)
     )
       return true;
-    if (first.rating !== other.rating || a.name.matches(b.name) < 2)
+    // A title annotation accepted with independent query evidence must not
+    // become a recording conflict solely because the other release omits it.
+    const supportedBase =
+      a.canCompareBase(b) &&
+      this.titleScore(first, this.artistScore(first)) >= 0.96 &&
+      this.titleScore(other, this.artistScore(other)) >= 0.96;
+    if (
+      first.rating !== other.rating ||
+      (a.name.matches(b.name) < 2 && !supportedBase)
+    )
       return false;
     if (
       version !== null &&
