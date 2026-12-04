@@ -30,12 +30,19 @@ test("many concurrent and subsequent listeners reuse one lookup and comment requ
       );
     },
   });
-  const query = () =>
+  const query = (duration?: number) =>
     api.fetch(
-      new Request("https://review.test/comments?title=Signal&artist=Artist"),
+      new Request(
+        "https://review.test/comments?title=Signal&artist=Artist" +
+          (duration === undefined ? "" : `&duration=${duration}`),
+      ),
     );
   for (let batch = 0; batch < 2; batch++) {
-    const responses = await Promise.all(Array.from({ length: 30 }, query));
+    const responses = await Promise.all(
+      Array.from({ length: 30 }, (_, index) =>
+        query(batch === 0 ? 200 + index / 1000 : undefined),
+      ),
+    );
     for (const response of responses) {
       assert.equal(response.status, 200);
       assert.equal(
@@ -48,6 +55,112 @@ test("many concurrent and subsequent listeners reuse one lookup and comment requ
   now += 60000;
   await Promise.all(Array.from({ length: 30 }, query));
   assert.deepEqual(paths, ["/search", "/comment/new", "/comment/new"]);
+});
+
+test("shared search results still select separate recordings for different durations", async () => {
+  let searches = 0;
+  const sources: string[] = [];
+  const api = createReviewApi({
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/search") {
+        searches++;
+        return Response.json({
+          code: 200,
+          result: { songs: [sample(8), sample(9, "Signal", "Artist", 220000)] },
+        });
+      }
+      const id = url.searchParams.get("id")!;
+      sources.push(id);
+      return Response.json(page(`source ${id}`));
+    },
+  });
+  const responses = await Promise.all(
+    [200, 220].map((duration) =>
+      api.fetch(
+        new Request(
+          `https://review.test/comments?title=Signal&artist=Artist&duration=${duration}`,
+        ),
+      ),
+    ),
+  );
+  assert.deepEqual(
+    await Promise.all(
+      responses.map(async (response) => {
+        assert.equal(response.status, 200);
+        return ((await response.json()) as any).comments[0].content;
+      }),
+    ),
+    ["source 8", "source 9"],
+  );
+  assert.equal(searches, 1);
+  assert.deepEqual(sources.sort(), ["8", "9"]);
+});
+
+test("one cancelled caller does not cancel another caller sharing an upstream request", async () => {
+  let calls = 0;
+  let finish!: () => void;
+  let upstreamSignal!: AbortSignal;
+  const transport = new ApiEnhancedTransport(
+    "http://upstream.test",
+    async (_, init) => {
+      calls++;
+      upstreamSignal = init!.signal!;
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return Response.json(page());
+    },
+  );
+  const first = new AbortController();
+  const second = new AbortController();
+  const cancelled = transport.request("/comment/new", params, first.signal);
+  const waiting = transport.request("/comment/new", params, second.signal);
+  await Promise.resolve();
+  const rejected = assert.rejects(cancelled, /caller left/);
+  first.abort(new Error("caller left"));
+  await rejected;
+  assert.equal(upstreamSignal.aborted, false);
+  finish();
+  assert.equal((await waiting).body.data.comments[0].content, "original");
+  assert.equal(calls, 1);
+});
+
+test("all cancelled callers abort the upstream work and do not leave a stuck cache miss", async () => {
+  let calls = 0;
+  let upstreamSignal!: AbortSignal;
+  const transport = new ApiEnhancedTransport(
+    "http://upstream.test",
+    async (_, init) => {
+      if (++calls === 1) {
+        upstreamSignal = init!.signal!;
+        await new Promise((_, reject) =>
+          upstreamSignal.addEventListener(
+            "abort",
+            () => reject(upstreamSignal.reason),
+            { once: true },
+          ),
+        );
+      }
+      return Response.json(page());
+    },
+  );
+  const controller = new AbortController();
+  const first = transport.request("/comment/new", params, controller.signal);
+  const second = transport.request("/comment/new", params, controller.signal);
+  const settled = Promise.allSettled([first, second]);
+  await Promise.resolve();
+  controller.abort();
+  assert.deepEqual(
+    (await settled).map((result) => result.status),
+    ["rejected", "rejected"],
+  );
+  assert.equal(upstreamSignal.aborted, true);
+  assert.equal(
+    (await transport.request("/comment/new", params, signal())).code,
+    200,
+  );
+  assert.equal(calls, 2);
 });
 
 test("short TTLs expire without being extended by reads", async (t) => {
@@ -123,6 +236,21 @@ test("keys include every pagination parameter, normalize order and isolate trans
 });
 
 test("errors, malformed success responses and non-read endpoints are never cached", async () => {
+  let attempts = 0;
+  const recovering = new ApiEnhancedTransport(
+    "http://upstream.test",
+    async () => {
+      if (++attempts === 1) throw new Error("offline");
+      return Response.json(page());
+    },
+  );
+  await assert.rejects(
+    recovering.request("/comment/new", params, signal()),
+    /offline/,
+  );
+  await recovering.request("/comment/new", params, signal());
+  await recovering.request("/comment/new", params, signal());
+  assert.equal(attempts, 2);
   for (const [status, body] of [
     [429, page()],
     [503, page()],

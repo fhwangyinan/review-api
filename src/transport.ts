@@ -48,6 +48,14 @@ export async function within<T>(
 }
 export class ApiEnhancedTransport implements Transport {
   private readonly cache = new UpstreamCache();
+  private readonly pending = new Map<
+    string,
+    {
+      controller: AbortController;
+      users: number;
+      work: Promise<UpstreamResponse>;
+    }
+  >();
   constructor(
     readonly baseUrl: string,
     readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -65,6 +73,47 @@ export class ApiEnhancedTransport implements Transport {
     const key = this.cache.key(path, params);
     const hit = key === undefined ? undefined : this.cache.get(key);
     if (hit !== undefined) return hit;
+    if (key === undefined) return this.load(path, params, signal);
+    let entry = this.pending.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const next = {
+        controller,
+        users: 0,
+        work: Promise.resolve().then(() =>
+          this.load(path, params, controller.signal, key),
+        ),
+      };
+      next.work = next.work.finally(() => {
+        if (this.pending.get(key) === next) this.pending.delete(key);
+      });
+      entry = next;
+      this.pending.set(key, entry);
+    }
+    entry.users++;
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+    });
+    try {
+      return structuredClone(await Promise.race([entry.work, cancelled]));
+    } finally {
+      signal.removeEventListener("abort", abort);
+      if (--entry.users === 0 && this.pending.get(key) === entry) {
+        this.pending.delete(key);
+        entry.controller.abort();
+      }
+    }
+  }
+  private async load(
+    path: string,
+    params: Record<string, string>,
+    signal: AbortSignal,
+    key?: string,
+  ): Promise<UpstreamResponse> {
+    signal.throwIfAborted();
     const url = new URL(this.baseUrl.replace(/\/+$/, "") + path);
     url.search = new URLSearchParams(params).toString();
     const response = await this.fetcher(url, {
@@ -72,6 +121,7 @@ export class ApiEnhancedTransport implements Transport {
       headers: { "User-Agent": "music-review-api/1.3.5" },
     });
     const text = await response.text();
+    signal.throwIfAborted();
     let body: unknown;
     try {
       body = JSON.parse(text);
