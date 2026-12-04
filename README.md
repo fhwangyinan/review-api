@@ -98,6 +98,7 @@ docker compose up -d --no-deps review-api
 | 绿联 UGOS Pro                          | [Docker 项目部署](docs/nas/ugreen.md)          |
 | Cloudflare Workers                     | [Fork 与上游配置教程](docs/workers.md)         |
 | Vercel                                 | [Node.js Function 部署教程](docs/vercel.md)    |
+| 自定义域名 / 国内访问                  | [域名绑定与访问优化](docs/domains.md)          |
 | Node.js / npm 模块 / 本地开发          | [Node.js 教程](docs/node.md)                   |
 | 上游的部署与文档                       | [上游 API 指南](docs/upstream.md)              |
 | 接口 / 配置 / 排错                     | [文档导航](docs/README.md)                     |

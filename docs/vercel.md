@@ -77,9 +77,43 @@ curl -G 'https://your-review-api.vercel.app/comments' \
 
 客户端使用完整的 `https://你的域名/comments`。旧版客户端继续使用根路径 `/` 和旧参数。无需手动添加 `/api/index`，仓库路由会将公开路径交给同一个函数，保留查询参数；未知路径返回 `404`。
 
+## 5. 绑定自己的域名
+
+建议为评论项目使用独立子域名，例如 `review.example.com`，上游可使用另一个域名 `api.example.com`。先确认默认域名上的服务正常，再添加自己的域名。
+
+1. 在 **评论项目 → Settings → Domains** 添加 `review.example.com`，绑定生产环境。
+2. 在当前 DNS 服务商添加 Vercel 面板显示的记录。子域名通常是 CNAME，根域名通常是 A 记录；记录值以该项目面板为准，不照抄网上的通用 IP 或 CNAME。
+3. 如果面板要求验证所有权，按提示添加 TXT 记录；只改对应主机名的记录即可，不必为使用 Vercel 迁移整套 DNS。
+4. 等待域名配置有效和 HTTPS 证书就绪，再访问 `https://review.example.com/comments`。
+5. 验证查询后，将客户端接口改成 `https://review.example.com/comments`。证书验证、记录和状态说明见 [Vercel 自定义域名文档](https://vercel.com/docs/domains/working-with-domains/add-a-domain)。
+
+填写子域名记录时，主机名通常为 `review`，记录值是面板提供的目标主机，不包含 `https://` 或接口路径。若只变更评论服务域名，上游地址不变，访问令牌不需要重算；若上游也更换域名，则按 [上游域名说明](domains.md#评论域名与上游域名) 更新配置。
+
+### DNS 托管在 Cloudflare 时
+
+指向 Vercel 的记录先使用 **DNS only（灰云）**，让请求直接进入 Vercel。灰云只使用 Cloudflare DNS，不经过 Cloudflare HTTP 代理；它与 Workers Custom Domain 的配置不同，见 [两种域名配置的区别](domains.md#先区分两种域名接入)。
+
+Vercel 不推荐在其部署前叠加其他反向代理，原因和要求见 [官方说明](https://vercel.com/kb/guide/can-i-use-a-proxy-on-top-of-my-vercel-deployment)。因此本教程不将“开启橙云”作为默认加速步骤；先建立可用的直接访问基线，再按实际需要评估额外代理。
+
+### 选择函数地域
+
+绑定域名不会自动改变函数的执行地域。可以在 **Settings → Functions → Function Regions** 选择地域，或在自己的 `vercel.json` 中合并以下字段：
+
+```json
+{
+  "regions": ["hkg1"]
+}
+```
+
+这只是单地域示例，不要覆盖已有构建、函数和 rewrites 配置。香港 `hkg1`、新加坡 `sin1`、东京 `hnd1` 可作为亚洲部署的测试候选；应结合上游所在位置与实际网络选择，而不是只看地理距离。[地域列表](https://vercel.com/docs/regions)
+
+当前 Hobby 方案只支持一个函数地域，不要照抄多地域数组。修改后重新部署，并在部署详情确认实际地域。若上游也部署在 Vercel，两个项目的地域需一起评估：评论函数靠近用户，但与上游相距很远时，完整查询反而可能更慢。限制与配置以 [Vercel 地域文档](https://vercel.com/docs/functions/configuring-functions/region) 为准。
+
+仓库不预设某个地区；国内访问效果请按 [域名与访问优化](domains.md) 分别测量入口和完整查询，自定义域名不是大陆加速保证。
+
 ## 更新与运行行为
 
-同步 fork 并更新生产分支后，Vercel 的 Git 集成会创建新部署。变量变更后使用 **Redeploy** 重新部署；上游项目独立维护。自定义域名可在评论项目的 Domains 中配置。
+同步 fork 并更新生产分支后，Vercel 的 Git 集成会创建新部署。变量变更后使用 **Redeploy** 重新部署；上游项目独立维护。域名与地域设置见 [自定义域名](#5-绑定自己的域名)。
 
 函数的内存缓存用于加速，冷启动或扩容后会重新查询上游。游标包含签名和选中的歌曲来源，同一上游与签名配置下可跨实例翻页。更换上游、鉴权或签名密钥后，重新获取第一页。
 

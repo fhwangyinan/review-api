@@ -48,3 +48,5 @@ curl -G 'https://api.example.com/search' \
 ## 切换上游
 
 修改 `WYY_API_BASE_URL` 后重建容器或重新部署对应的托管服务。启用鉴权时，令牌计算使用上游地址，切换地址后应同步重算；旧游标也应丢弃并重新获取第一页。详见 [鉴权](api.md#鉴权) 与 [配置参考](configuration.md)。
+
+上游也可以绑定自己的域名；播放器访问的评论域名与 `WYY_API_BASE_URL` 分别配置。域名切换及链路优化见 [域名与访问优化](domains.md#评论域名与上游域名)。

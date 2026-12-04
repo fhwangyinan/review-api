@@ -66,7 +66,47 @@ curl -i 'https://music-review-api.example.workers.dev/comments'
 
 上游配置有效、未开启鉴权时应返回 `400` / `title is required`；开启鉴权且无令牌时返回 `403`。这只是入口检查，随后按 [实际查询示例](api.md#请求第一页) 测试真实歌曲，并将域名替换为 Worker 地址。
 
-客户端使用 `https://你的Worker地址/comments`。令牌计算使用 `WYY_API_BASE_URL` 的实际上游地址，不使用 Worker 域名，见 [鉴权](api.md#鉴权)。旧客户端使用根路径和旧参数。需要自己的域名时，按 [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) 配置。
+客户端使用 `https://你的Worker地址/comments`。令牌计算使用 `WYY_API_BASE_URL` 的实际上游地址，不使用 Worker 域名，见 [鉴权](api.md#鉴权)。旧客户端使用根路径和旧参数。自定义域名的详细步骤见下文。
+
+## 5. 绑定自己的域名
+
+准备一个自己控制的域名，先按 [Cloudflare 站点接入说明](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/) 将其接入并确认区域为 **Active**。常规 Free / Pro 接入使用 Cloudflare 托管 DNS，切换名称服务器前应核对已有网站、邮件等记录。
+
+为评论服务选择一个未占用的子域名，例如 `review.example.com`：
+
+1. 打开 **Workers & Pages → 当前 Worker → Settings → Domains & Routes**。
+2. 选择 **Add → Custom Domain**，填写 `review.example.com`，不加 `https://` 或路径。
+3. 确认绑定，Cloudflare 会管理对应 DNS 记录并申请证书；等待状态就绪后再测试 HTTPS。
+4. 访问 `https://review.example.com/comments`，确认与原 Worker 入口返回一致，再改客户端地址。
+
+目标主机名不能已有冲突的 CNAME。优先使用新的子域名；需要迁移已有主机名时，先明确原记录用途，再调整对应记录。完整约束与步骤见 [Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)。
+
+不要用手工 CNAME 指向 `*.workers.dev` 代替 Custom Domain 绑定。这里由 Worker 接管该主机名，不能照搬 Vercel 的灰云直连方案；见 [域名接入区别](domains.md#先区分两种域名接入)。
+
+### 通过 Git 维护域名
+
+如果希望路由也保存在自己的 fork 中，可将以下字段合并到 `wrangler.jsonc`，保留原有入口、名称和其他设置，再重新部署：
+
+```json
+{
+  "routes": [
+    {
+      "pattern": "review.example.com",
+      "custom_domain": true
+    }
+  ]
+}
+```
+
+将示例换成自己的域名，Custom Domain 的 `pattern` 是主机名，不加 `/*`。绑定后，客户端仍使用完整的 `/comments` 路径。改变评论服务域名不要求修改 `WYY_API_BASE_URL`；上游配置继续指向独立上游。
+
+### 国内访问与执行位置
+
+自定义域名提供独立的访问入口，是否改善国内可达性和速度，需要在实际运营商网络测量。普通 Workers 域名绑定不会自动启用大陆节点；[Cloudflare China Network](https://developers.cloudflare.com/china-network/) 是单独的 Enterprise 订阅产品。
+
+Worker 的执行位置由平台调度，DNS 接入与执行位置不是同一配置。对频繁请求上游的服务，可按 [Workers Placement](https://developers.cloudflare.com/workers/configuration/placement/) 评估是否调整执行位置，并比较完整查询耗时；本仓库不默认开启额外放置策略。
+
+入口与上游的分段测量、证书和域名排错见 [域名与访问优化](domains.md)。
 
 ## 更新
 
