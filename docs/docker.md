@@ -153,7 +153,7 @@ docker compose up -d
 
 `latest` 随正式版本发布更新；`pull_policy: always` 在启动命令执行时检查，不会定时替换运行中的容器。
 
-固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.0`，再拉取与重建。QQ、酷狗镜像分别固定为 `ghcr.io/fhwangyinan/review-api:qq-1.5.0` 和 `ghcr.io/fhwangyinan/review-api:kugou-1.5.0`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
+固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.1`，再拉取与重建。QQ、酷狗镜像分别固定为 `ghcr.io/fhwangyinan/review-api:qq-1.5.1` 和 `ghcr.io/fhwangyinan/review-api:kugou-1.5.1`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
 
 停止但保留容器用 `docker compose stop`；恢复用 `docker compose start`。移除项目容器与网络用 `docker compose down`，配置文件仍需自行保留。后续应继续在同一目录与项目名下部署。
 

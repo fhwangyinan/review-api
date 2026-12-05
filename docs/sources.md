@@ -68,7 +68,7 @@ QQ 每页最多 50 条，酷狗最多 100 条，实际返回可以少于请求�
 | QQ 只读上游 | `ghcr.io/fhwangyinan/review-api:qq-latest` | 3000 |
 | 酷狗只读上游 | `ghcr.io/fhwangyinan/review-api:kugou-latest` | 3000 |
 
-三个镜像均提供 `linux/amd64`、`linux/arm64`。镜像放在同一个公开仓库，使用不同标签：主服务 `latest` / `1.5.0`，QQ 上游 `qq-latest` / `qq-1.5.0`，酷狗上游 `kugou-latest` / `kugou-1.5.0`。已有 api-enhanced 可复用。两个新增上游只提供本项目需要的公开只读接口，不是第三方完整上游项目的通用替代品。[Docker 教程](docker.md) 包含直接启动、外部上游、升级和本地构建方法。
+三个镜像均提供 `linux/amd64`、`linux/arm64`。镜像放在同一个公开仓库，使用不同标签：主服务 `latest` / `1.5.1`，QQ 上游 `qq-latest` / `qq-1.5.1`，酷狗上游 `kugou-latest` / `kugou-1.5.1`。已有 api-enhanced 可复用。两个新增上游只提供本项目需要的公开只读接口，不是第三方完整上游项目的通用替代品。[Docker 教程](docker.md) 包含直接启动、外部上游、升级和本地构建方法。
 
 ## 在 Vercel 部署两个新增上游
 
