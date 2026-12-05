@@ -54,6 +54,7 @@ export class SongLookup {
     readonly aliases = new SongAliases(),
     readonly log: (message: string) => void = () => {},
     readonly commentProbeLimit = 12,
+    readonly requestTimeoutMs = 2200,
   ) {}
   async find(
     query: SongQuery,
@@ -99,7 +100,7 @@ export class SongLookup {
     params: Record<string, string>,
     elapsed: Deadline,
   ): Promise<Record<string, any> | null> {
-    const ms = Math.min(elapsed.remaining, 2200);
+    const ms = Math.min(elapsed.remaining, this.requestTimeoutMs);
     if (ms <= 0) return null;
     try {
       const response = await this.transport.request(

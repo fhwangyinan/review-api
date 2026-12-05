@@ -89,6 +89,7 @@ export class ReviewApi {
       aliases,
       this.log,
       this.transport instanceof ProviderTransport ? 3 : 12,
+      this.transport instanceof ProviderTransport ? 4500 : 2200,
     );
     if (options.sourceOrder) {
       const endpoints = {

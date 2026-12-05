@@ -352,3 +352,17 @@ test("provider HTTP root URLs can contain a path prefix and missing artist IDs r
   assert.equal(response.body.result.songs[0].ar[0].name, "Artist");
   assert.equal(response.body.result.songs[0].ar[0].id, undefined);
 });
+
+test("hosted provider search tolerates a cold start while remaining within its source deadline", async () => {
+  const transport = new ProviderTransport("qq", "https://qq.test", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    return Response.json({ code: 200, items: [qqSong] });
+  });
+  const api = createReviewApi({ transport });
+  const body = await api.lookup.get(
+    "/search",
+    { keywords: "Signal", type: "1" },
+    new (await import("../src/transport.js")).Deadline(5000),
+  );
+  assert.equal(body?.result?.songs?.[0]?.id, 8);
+});
