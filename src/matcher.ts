@@ -38,6 +38,30 @@ export interface Match {
   reason: string;
   leaders: Candidate[];
 }
+/** One metadata artist can satisfy at most one queried performer, even when it has several aliases. */
+function assignCredits(scores: number[][], threshold: number): number[] {
+  const owners = new Array<number>(scores[0]?.length ?? 0).fill(-1);
+  const visit = (row: number, seen: Set<number>): boolean => {
+    const columns = scores[row]
+      .map((score, index) => ({ score, index }))
+      .sort((a, b) => b.score - a.score);
+    for (const { score, index } of columns) {
+      if (score < threshold || seen.has(index)) continue;
+      seen.add(index);
+      if (owners[index] === -1 || visit(owners[index], seen)) {
+        owners[index] = row;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (let row = 0; row < scores.length; row++) visit(row, new Set());
+  const assigned = new Array<number>(scores.length).fill(-1);
+  owners.forEach((row, column) => {
+    if (row >= 0) assigned[row] = column;
+  });
+  return assigned;
+}
 export class Matcher {
   readonly searchTitle: string;
   readonly titleInfo: Title;
@@ -46,6 +70,7 @@ export class Matcher {
   readonly explicitArtists: string[][];
   readonly artistParts: string[][];
   readonly literalArtists: Name[];
+  readonly artistPartOptions: string[][][];
   readonly normalizedAlbum: string;
   readonly translatedAlbum: RegExpExecArray | null;
   readonly albumVersionHint: Version | null;
@@ -76,11 +101,24 @@ export class Matcher {
       this.artistCredit,
       explicitArtistSeparators,
     );
-    this.artistParts =
-      this.explicitArtists.length > 1
-        ? this.explicitArtists
-        : splitArtists(this.artistCredit, artistSeparators);
-    this.literalArtists = artistNames(this.artistCredit)
+    this.artistParts = splitArtists(this.artistCredit, artistSeparators);
+    // Keep complete alternative parses for literal band names within a collaboration.
+    // Every parse must still account for the entire credit using distinct identities.
+    const options = [
+      this.artistParts,
+      this.explicitArtists,
+      splitArtists(this.artistCredit, artistSeparators, false),
+    ];
+    this.artistPartOptions = options.filter(
+      (parts, index) =>
+        parts.length > 1 &&
+        !options.slice(0, index).some((other) => equal(other, parts)),
+    );
+    this.literalArtists = (
+      this.artistParts.length > 1
+        ? [this.artistCredit]
+        : artistNames(this.artistCredit)
+    )
       .flatMap(creditForms)
       .map((name) => new Name(name));
     this.normalizedAlbum = nfkc(query.album).toLowerCase().trim();
@@ -345,22 +383,60 @@ export class Matcher {
           ? 0.92
           : 1)
       );
-    const scores = this.artistParts.map((names) =>
-      Math.max(
-        ...names.map((name) => similarity(new Name(name).bestMatch(credits))),
-      ),
+    const grouped = track.artistCredits.map(
+      (credit) =>
+        new Set([...credit.names].flatMap(artistNames).flatMap(creditForms)),
     );
-    const primary = lead !== null && track.artistIds.has(lead) ? 1 : scores[0];
-    if (primary === 0) return 0;
-    const missing = scores.slice(1).filter((score) => score < 0.85).length;
-    if (missing === 0)
-      return (
-        Math.min(primary, ...scores.slice(1)) *
-        (track.artistCreditCount > scores.length ? 0.92 : 1)
+    const scoreParts = (parts: string[][]) =>
+      parts.map((names, row) =>
+        grouped.map((group, column) =>
+          row === 0 && lead !== null && track.artistCredits[column].id === lead
+            ? 1
+            : Math.max(
+                ...names.map((name) =>
+                  similarity(new Name(name).bestMatch(group)),
+                ),
+              ),
+        ),
       );
-    if (this.explicitArtists.length < 2 && missing === scores.length - 1)
-      return 0;
-    return primary * 0.92;
+    const scores = scoreParts(this.artistParts);
+    let assigned: number[] = [];
+    let best = 0;
+    for (const parts of this.artistPartOptions.length
+      ? this.artistPartOptions
+      : [this.artistParts]) {
+      const matrix = parts === this.artistParts ? scores : scoreParts(parts);
+      for (const threshold of [1, 0.97, 0.85]) {
+        const current = assignCredits(matrix, threshold);
+        if (parts === this.artistParts) assigned = current;
+        if (current.every((column) => column >= 0)) {
+          best = Math.max(
+            best,
+            Math.min(...current.map((column, row) => matrix[row][column])) *
+              (track.artistCreditCount > matrix.length ? 0.92 : 1),
+          );
+          break;
+        }
+      }
+    }
+    if (best > 0) return best;
+    const matched = assigned.filter((column) => column >= 0).length;
+    // Some official singles omit one additional guest. Require independent release
+    // and duration evidence, rather than accepting any partial multi-artist credit.
+    return this.explicitArtists.length >= 2 &&
+      this.artistParts.length >= 3 &&
+      assigned[0] >= 0 &&
+      matched >= 2 &&
+      matched === this.artistParts.length - 1 &&
+      matched === track.artistCredits.length &&
+      track.artistIds.size === track.artistCredits.length &&
+      this.directAlbumMatch(track) >= 2 &&
+      (track.studioRelease ||
+        track.albumInfo.name.matches(track.titleInfo[0].name) >= 2) &&
+      (this.durationDifference(track) ?? Infinity) <= 2 &&
+      this.titleScore(track, 0.92) >= 0.97
+      ? 0.92
+      : 0;
   }
   durationDifference(track: Track) {
     return this.query.duration === null || track.duration === null

@@ -21,6 +21,9 @@ test("QQ host sends the validated anonymous request contract with real sequence 
                     title: "Signal (Live)",
                     name: "Signal",
                     interval: 200,
+                    alias: ["Translated Signal"],
+                    tns: ["Another Signal"],
+                    transName: "Local Signal",
                     singer: [{ id: 12, name: "Artist" }],
                     content: "unneeded lyrics",
                   },
@@ -59,6 +62,9 @@ test("QQ host sends the validated anonymous request contract with real sequence 
     assert.equal(calls[0].param.search_type, 7);
     assert.equal(search.items[0].title, "Signal (Live)");
     assert.equal(search.items[0].content, undefined);
+    assert.deepEqual(search.items[0].alias, ["Translated Signal"]);
+    assert.deepEqual(search.items[0].tns, ["Another Signal"]);
+    assert.equal(search.items[0].transName, "Local Signal");
     for (const sort of ["hot", "new"]) {
       const first = await (
         await qq.fetch(

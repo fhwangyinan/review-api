@@ -1,5 +1,7 @@
 import {
   albumText,
+  catalogText,
+  Name,
   artistNames,
   creditForms,
   isMap,
@@ -65,6 +67,31 @@ export const equal = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 type Identity = { title: string; artistIds: string };
 type Recording = { identity: Identity; durationMs: number; audio: unknown };
+export interface ArtistCredit {
+  id: number | null;
+  names: Set<string>;
+}
+function mergeArtistCredits(
+  primary: ArtistCredit[],
+  previous: ArtistCredit[],
+): ArtistCredit[] {
+  const matches = (a: ArtistCredit, b: ArtistCredit) =>
+    a.id !== null && b.id !== null
+      ? a.id === b.id
+      : [...a.names].some((name) => new Name(name).bestMatch(b.names) >= 2);
+  return primary.map((credit) => {
+    const compatible = previous.filter((old) => matches(credit, old));
+    const old =
+      compatible.length === 1 &&
+      primary.filter((other) => matches(other, compatible[0])).length === 1
+        ? compatible[0]
+        : null;
+    return {
+      id: credit.id,
+      names: new Set([...credit.names, ...(old?.names ?? [])]),
+    };
+  });
+}
 interface TrackData {
   albumId: number | null;
   id: number;
@@ -80,6 +107,7 @@ interface TrackData {
   artistIds: Set<number>;
   hasArtistIds: boolean;
   artistCreditCount: number;
+  artistCredits: ArtistCredit[];
   studioRelease: boolean;
   liveRelease: boolean;
 }
@@ -98,6 +126,7 @@ export class Track implements TrackData {
   artistIds!: Set<number>;
   hasArtistIds!: boolean;
   artistCreditCount!: number;
+  artistCredits!: ArtistCredit[];
   studioRelease!: boolean;
   liveRelease!: boolean;
   private _titleInfo?: Title[];
@@ -156,7 +185,12 @@ export class Track implements TrackData {
   }
   get artistNames() {
     return (this._artistNames ??= new Set(
-      [...this.artists].flatMap(artistNames).flatMap(creditForms),
+      [
+        ...this.artists,
+        ...this.artistCredits.flatMap((credit) => [...credit.names]),
+      ]
+        .flatMap(artistNames)
+        .flatMap(creditForms),
     ));
   }
   static fromApi(
@@ -165,11 +199,24 @@ export class Track implements TrackData {
     song: Record<string, any>,
     alias?: AliasEntry,
   ): Track {
+    name = catalogText(name);
     const artists = maps(song.ar ?? song.artists),
       credited = artists.filter(
-        (artist) => !integer(artist.id) || artist.id > 0,
+        (artist) =>
+          names(artist).length > 0 || (integer(artist.id) && artist.id > 0),
       );
-    const rawDuration = song.dt ?? song.duration,
+    const credits = new Map<number | string, ArtistCredit>();
+    for (const artist of credited) {
+      const id = integer(artist.id) && artist.id > 0 ? artist.id : null;
+      const variants = names(artist);
+      const key = id ?? nfkc(variants[0]).toLowerCase();
+      const existing = credits.get(key);
+      if (existing) for (const value of variants) existing.names.add(value);
+      else credits.set(key, { id, names: new Set(variants) });
+    }
+    const rawDuration = [song.dt, song.duration].find(
+        (value) => finite(value) && value > 0,
+      ),
       duration = finite(rawDuration) && rawDuration > 0 ? rawDuration : null;
     const popularity = song.pop ?? song.popularity,
       rights = song.cp ?? song.copyrightId,
@@ -181,7 +228,7 @@ export class Track implements TrackData {
       ids.every((id) => id > 0)
         ? {
             title: nfkc(name).trim().toLowerCase(),
-            artistIds: ids.sort((a, b) => a - b).join(","),
+            artistIds: [...new Set(ids)].sort((a, b) => a - b).join(","),
           }
         : null;
     const encoding = (data: any) =>
@@ -243,12 +290,9 @@ export class Track implements TrackData {
           ? { disc, track: song.no }
           : null,
       artistIds: new Set(ids.filter((id) => id > 0)),
-      hasArtistIds: artists.some((artist) => integer(artist.id)),
-      artistCreditCount: new Set(
-        credited
-          .map((artist) => artist.id ?? artist.name)
-          .filter((value) => value != null),
-      ).size,
+      hasArtistIds: ids.some((id) => id > 0),
+      artistCreditCount: credits.size,
+      artistCredits: [...credits.values()],
       studioRelease:
         ["ep", "single", "单曲", "ep/single"].includes(type) ||
         ["studio", "studio album", "录音室版"].includes(subtype),
@@ -275,6 +319,12 @@ export class Track implements TrackData {
       artistCreditCount: detail.hasArtistIds
         ? detail.artistCreditCount
         : Math.max(this.artistCreditCount, detail.artistCreditCount),
+      artistCredits:
+        detail.hasArtistIds ||
+        (!this.hasArtistIds &&
+          detail.artistCredits.length >= this.artistCredits.length)
+          ? mergeArtistCredits(detail.artistCredits, this.artistCredits)
+          : mergeArtistCredits(this.artistCredits, detail.artistCredits),
       studioRelease: detail.studioRelease || this.studioRelease,
       liveRelease: detail.liveRelease || this.liveRelease,
     });

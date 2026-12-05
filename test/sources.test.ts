@@ -366,3 +366,83 @@ test("hosted provider search tolerates a cold start while remaining within its s
   );
   assert.equal(body?.result?.songs?.[0]?.id, 8);
 });
+
+for (const status of [429, 502, 504])
+  test(`a confirmed empty source does not hide another source's ${status} failure`, async () => {
+    for (const order of [
+      ["netease", "qq"],
+      ["qq", "netease"],
+    ] as const) {
+      const router = new SourceRouter(
+        [...order],
+        (source) => ({
+          endpoint: `https://${source}.test`,
+          fetch: async () =>
+            source === "qq"
+              ? Response.json(
+                  { error: "Upstream temporarily unavailable" },
+                  { status },
+                )
+              : Response.json({ comments: [], total: 0, hasMore: false }),
+        }),
+        "secret",
+        () => {},
+      );
+      assert.equal((await router.fetch(new Request(base))).status, status);
+    }
+  });
+
+test("unsupported sorting is distinct from upstream failure and does not hide a valid empty result", async () => {
+  for (const order of [
+    ["qq", "kugou"],
+    ["kugou", "qq"],
+  ] as const) {
+    const router = new SourceRouter(
+      [...order],
+      () => ({
+        endpoint: "https://t",
+        fetch: async () =>
+          Response.json({ comments: [], total: 0, hasMore: false }),
+      }),
+      "secret",
+      () => {},
+    );
+    assert.equal(
+      (await router.fetch(new Request(base + "&sort=latest"))).status,
+      200,
+    );
+  }
+  const { api } = setup({ order: ["kugou"] });
+  assert.equal((await query(api, base + "&sort=latest")).status, 501);
+});
+
+test("a malformed continuation stays on its source and returns an error instead of a false success", async () => {
+  const calls: string[] = [];
+  const router = new SourceRouter(
+    ["qq", "kugou"],
+    (source) => ({
+      endpoint: `https://${source}.test`,
+      fetch: async (request) => {
+        calls.push(source);
+        return Response.json(
+          new URL(request.url).searchParams.has("cursor")
+            ? { malformed: true }
+            : {
+                comments: [{ commentId: "one", content: "Comment" }],
+                nextCursor: "v1.inner",
+              },
+        );
+      },
+    }),
+    "secret",
+    () => {},
+  );
+  const first = await (await router.fetch(new Request(base))).json();
+  const second = await router.fetch(
+    new Request(
+      base + "&page=2&cursor=" + encodeURIComponent(first.nextCursor),
+    ),
+  );
+  assert.equal(second.status, 502);
+  assert.deepEqual(calls, ["qq", "qq"]);
+});

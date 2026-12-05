@@ -160,6 +160,7 @@ export class SourceRouter {
     request.signal.addEventListener("abort", stopPrefetch, { once: true });
     try {
       let error: Response | undefined,
+        unsupported: Response | undefined,
         empty = false;
       for (const source of selected ? [selected] : this.order) {
         if (
@@ -167,11 +168,11 @@ export class SourceRouter {
           source === "kugou" &&
           url.searchParams.get("sort") === "latest"
         ) {
-          const unsupported = json(501, {
+          const unavailable = json(501, {
             error: "This comment source does not support latest sorting",
           });
-          if (selected) return unsupported;
-          error ??= unsupported;
+          if (selected) return unavailable;
+          unsupported ??= unavailable;
           this.log("Comment source: kugou latest sorting unavailable");
           continue;
         }
@@ -191,10 +192,11 @@ export class SourceRouter {
           .catch(() => null);
         if (response.status === 400 || response.status === 403) return response;
         if (!response.ok || !body || !Array.isArray(body.comments)) {
-          if (selected) return response;
-          error ??= response.ok
+          const failure = response.ok
             ? json(502, { error: "Invalid comment source response" })
             : response;
+          if (selected) return failure;
+          error ??= failure;
           this.log(`Comment source: ${source} unavailable`);
           continue;
         }
@@ -241,6 +243,8 @@ export class SourceRouter {
         }
         return json(response.status, { ...body, source });
       }
+      // An empty source cannot prove that a failed source has no comments.
+      if (error) return error;
       if (empty)
         return json(
           200,
@@ -248,7 +252,7 @@ export class SourceRouter {
             ? { code: 200, msg: "success", body: [], source: null }
             : { comments: [], total: 0, hasMore: false, source: null },
         );
-      return error ?? json(502, { error: "No comment source available" });
+      return unsupported ?? json(502, { error: "No comment source available" });
     } finally {
       request.signal.removeEventListener("abort", stopPrefetch);
       stopPrefetch();

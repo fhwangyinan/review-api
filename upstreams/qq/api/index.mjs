@@ -86,7 +86,7 @@ export default {
           body: {
             code: 200,
             items: data.body.item_song.map(
-              ({ id, mid, name, title, singer, album, interval }) => ({
+              ({
                 id,
                 mid,
                 name,
@@ -94,6 +94,26 @@ export default {
                 singer,
                 album,
                 interval,
+                alia,
+                alias,
+                tns,
+                transNames,
+                transName,
+                trans,
+              }) => ({
+                id,
+                mid,
+                name,
+                title,
+                singer,
+                album,
+                interval,
+                alia,
+                alias,
+                tns,
+                transNames,
+                transName,
+                trans,
               }),
             ),
             total: finite(data.meta.sum),

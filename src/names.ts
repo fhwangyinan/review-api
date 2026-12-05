@@ -254,7 +254,35 @@ export function names(value: unknown): string[] {
             )
           : [],
     )
+    .map(catalogText)
     .filter(Boolean);
+}
+/** Decode display escaping and the search highlighter, preserving edition annotations. */
+export function catalogText(value: string): string {
+  const entities: Record<string, string> = {
+    amp: "&",
+    quot: '"',
+    apos: "'",
+    lt: "<",
+    gt: ">",
+    nbsp: " ",
+  };
+  return value
+    .replace(/&(?:amp|quot|apos|lt|gt|nbsp|#\d+|#x[0-9a-f]+);/gi, (entity) => {
+      const key = entity.slice(1, -1).toLowerCase();
+      if (Object.hasOwn(entities, key)) return entities[key];
+      const n = key.startsWith("#x")
+        ? Number.parseInt(key.slice(2), 16)
+        : Number(key.slice(1));
+      return Number.isInteger(n) &&
+        n >= 32 &&
+        n <= 0x10ffff &&
+        !(n >= 0xd800 && n <= 0xdfff)
+        ? String.fromCodePoint(n)
+        : entity;
+    })
+    .replace(/<\/?em(?:\s+[^>]*)?>/gi, "")
+    .trim();
 }
 export function isMap(value: unknown): value is Record<string, any> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -279,14 +307,46 @@ export const creditForms = (name: string) => [
   name,
   nfkc(name).replace(new RegExp(artistSeparators.source, "gi"), " ").trim(),
 ];
-export const splitArtists = (value: string, separator: RegExp) =>
-  value
-    // Normalize complete infix credits, preserving intrinsic leading/trailing
-    // symbols such as +44 and A+. Whole-name matching still uses the original.
-    .replace(/(?<=[^\s&+])\s*([&+])\s*(?=[^\s&+])/g, " $1 ")
-    .split(separator)
-    .map(artistNames)
-    .filter((names) => names.length > 0);
+export function splitArtists(
+  value: string,
+  separator: RegExp,
+  compactSymbols = true,
+): string[][] {
+  const text = compactSymbols
+    ? value
+        // Normalize complete infix credits, preserving intrinsic leading/trailing
+        // symbols such as +44 and A+. Whole-name matching still uses the original.
+        .replace(/(?<=[^\s&+])\s*([&+])\s*(?=[^\s&+])/g, " $1 ")
+    : value;
+  const closing: Record<string, string> = {
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "【": "】",
+  };
+  const stack: string[] = [],
+    parts: string[] = [];
+  let scanned = 0,
+    start = 0;
+  for (const match of text.matchAll(
+    new RegExp(
+      separator.source,
+      separator.flags.includes("g") ? separator.flags : separator.flags + "g",
+    ),
+  )) {
+    while (scanned < match.index!) {
+      const char = text[scanned++];
+      if (Object.hasOwn(closing, char)) stack.push(closing[char]);
+      else if (stack.at(-1) === char) stack.pop();
+    }
+    if (!stack.length) {
+      parts.push(text.slice(start, match.index));
+      start = match.index! + match[0].length;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.map(artistNames).filter((names) => names.length > 0);
+}
 export function albumText(value: string): string {
   return nfkc(value).replace(
     /^([一二三四五六七八九]?十[一二三四五六七八九]?)(?=[\u3400-\u9fff])/,

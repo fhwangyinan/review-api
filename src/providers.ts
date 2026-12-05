@@ -5,7 +5,7 @@ import {
   type Transport,
   type UpstreamResponse,
 } from "./transport.js";
-import { isMap } from "./names.js";
+import { isMap, names, catalogText, nfkc, Name } from "./names.js";
 import type { CommentSource } from "./source-router.js";
 
 const positive = (value: unknown) => {
@@ -17,6 +17,30 @@ const number = (value: unknown) =>
   Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
 const rows = (value: unknown): Record<string, any>[] =>
   Array.isArray(value) ? value.filter(isMap) : [];
+const noError = (value: unknown) =>
+  value == null ||
+  ((typeof value === "number" ||
+    (typeof value === "string" && value.trim() !== "")) &&
+    Number.isFinite(Number(value)) &&
+    Number(value) === 0);
+function titleWithSuffix(name: string, value: string) {
+  const suffix = nfkc(catalogText(value));
+  if (!suffix) return name;
+  const wrapped = /^(?:\((.*)\)|\[(.*)\]|【(.*)】)$/.exec(suffix);
+  const label = (
+    wrapped?.slice(1).find((part) => part !== undefined) ?? suffix
+  ).trim();
+  if (!label) return name;
+  const tail =
+    /(?:\(([^()]*)\)|\[([^\[\]]*)\]|【([^】]*)】|\s[-–—]\s+(.+))\s*$/.exec(
+      nfkc(name),
+    );
+  const existing = tail?.slice(1).find((part) => part !== undefined);
+  return existing !== undefined &&
+    new Name(existing).matches(new Name(label)) >= 2
+    ? name
+    : `${name} (${label})`;
+}
 
 /** Adapt independent HTTP upstreams to the existing matcher contract, one isolated instance per source. */
 export class ProviderTransport implements Transport {
@@ -69,30 +93,55 @@ export class ProviderTransport implements Transport {
     const qq = this.source === "qq",
       id = positive(qq ? item.id : item.MixSongID);
     if (id === null) return null;
-    const name = qq ? text(item.title) || text(item.name) : text(item.SongName);
+    const name = qq
+      ? catalogText(text(item.title)) || catalogText(text(item.name))
+      : catalogText(text(item.SongName));
     if (!name) return null;
-    const suffix = qq ? "" : text(item.Suffix).trim();
+    const suffix = qq ? "" : text(item.Suffix);
     const artists = rows(qq ? item.singer : item.Singers).map((a) => ({
       id: positive(a.id) ?? undefined,
-      name: text(a.name),
-      alias: [text(a.title)].filter((t) => t && t !== a.name),
+      name: catalogText(text(a.name)) || catalogText(text(a.title)),
+      alias: [...new Set([...names(a), catalogText(text(a.title))])].filter(
+        (t) => t && t !== catalogText(text(a.name)),
+      ),
     }));
-    if (!artists.length && !qq && text(item.SingerName))
+    if (
+      artists.every((artist) => !artist.name && !artist.alias.length) &&
+      !qq &&
+      text(item.SingerName)
+    ) {
+      const previous = artists.splice(0);
+      const fallback = catalogText(text(item.SingerName))
+        .split("、")
+        .map((name) => name.trim())
+        .filter(Boolean);
+      const ids =
+        Array.isArray(item.SingerId) && item.SingerId.length === fallback.length
+          ? item.SingerId
+          : [];
       artists.push(
-        ...text(item.SingerName)
-          .split("、")
-          .map((name) => ({ id: undefined, name, alias: [] })),
+        ...fallback.map((name, index) => ({
+          id:
+            previous.length === fallback.length
+              ? previous[index].id
+              : (positive(ids[index]) ?? undefined),
+          name,
+          alias: [],
+        })),
       );
+    }
     const duration = Number(qq ? item.interval : item.Duration);
     return {
       id,
-      name: suffix && !name.includes(suffix) ? `${name} ${suffix}` : name,
+      name: titleWithSuffix(name, suffix),
+      alias: names({ ...item, name: undefined }),
       ar: artists,
       al: {
         id: positive(qq ? item.album?.id : item.AlbumID) ?? 0,
         name: qq
-          ? text(item.album?.title) || text(item.album?.name)
-          : text(item.AlbumName),
+          ? catalogText(text(item.album?.title)) ||
+            catalogText(text(item.album?.name))
+          : catalogText(text(item.AlbumName)),
       },
       ...(Number.isFinite(duration) && duration > 0
         ? { dt: duration * 1000 }
@@ -138,7 +187,7 @@ export class ProviderTransport implements Transport {
         !isMap(body) ||
         (this.source === "qq"
           ? body.code !== 200
-          : body.status !== 1 || number(body.error_code) !== 0) ||
+          : body.status !== 1 || !noError(body.error_code)) ||
         !Array.isArray(native)
       )
         return Response.json(
@@ -216,7 +265,7 @@ export class ProviderTransport implements Transport {
       (qq
         ? body.code !== 200 || !Array.isArray(body.comments)
         : body.status !== 1 ||
-          number(body.err_code) !== 0 ||
+          !noError(body.err_code) ||
           !Array.isArray(body.list))
     )
       return Response.json(
