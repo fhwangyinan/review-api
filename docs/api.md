@@ -64,6 +64,8 @@ curl -G 'http://localhost:8383/comments' \
 | `hasMore`     | 是否可以继续翻页；为 `false` 时停止                          |
 | `nextCursor`  | 有下一页时提供；作为不透明字符串原样传回，不解析或修改       |
 
+启用 [多来源模式](sources.md) 后增加顶层 `source`：`netease`、`qq`、`kugou`；全部为空时为 `null`。列表与 `total` 只属于选中的来源。新增来源的 `commentId` 为字符串，客户端应把 ID 当作不透明值。QQ 每页最多 50 条；酷狗暂不支持 `sort=latest`，此排序会跳过它继续查询支持的来源。
+
 `time` 是上游毫秒时间戳；旧接口的 `createTime` 使用秒。表情开关只修改文本内容，不改变评论 ID 和时间。上游可能返回重复的热评/普通评论，客户端合并显示时可按 `commentId` 去重。
 
 没有可信匹配时返回 HTTP `200`：
@@ -75,6 +77,8 @@ curl -G 'http://localhost:8383/comments' \
 匹配成功但上游评论列表为空时也可能返回空数组。`200` 代表请求成功，不保证该曲目一定存在可用评论。
 
 ### 分页与最新评论
+
+多来源模式下，第二页起所有排序都必须带上一页返回的签名游标；空页或故障不会切换来源。
 
 第二页保留完全相同的 `title`、`artist`、`album`、`duration`、`sort`、`limit`，将 `page` 加一，`cursor` 填上一页的 `nextCursor`。切换歌曲、排序或每页条数时，丢弃旧游标并从第一页开始。首次使用的可选参数如果省略，后续也保持省略。
 

@@ -84,3 +84,16 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Optional standalone comment upstreams
+
+The independent applications under `upstreams/` use pinned dependencies separately
+from the main package. Their request descriptors and adapters follow their upstream
+projects, both distributed under MIT terms. Dependency distributions retain their
+original licenses and attribution:
+
+- QQ Music API 3.3.9: https://github.com/yakult-green-tea/qq-music-api
+- KuGouMusicApi commit 43136d7efbdecf46db9f15669237f082a70e2e6d:
+  https://github.com/MakcRe/KuGouMusicApi
+
+These optional services are not bundled into the main npm package or container.

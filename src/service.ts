@@ -4,6 +4,8 @@ import { SongLookup } from "./lookup.js";
 import { SongAliases, integer, parseInteger, type SongQuery } from "./track.js";
 import { isMap } from "./names.js";
 import { mapCommentEmoji, mapCommentListEmoji } from "./emoji.js";
+import { ProviderTransport } from "./providers.js";
+import { SourceRouter, type CommentSource } from "./source-router.js";
 import {
   ApiEnhancedTransport,
   Deadline,
@@ -22,6 +24,11 @@ export interface ReviewApiOptions {
   fetcher?: typeof fetch;
   cursorSecret?: string;
   log?: (message: string) => void;
+  sourceOrder?: CommentSource[];
+  qqUpstream?: string;
+  kugouUpstream?: string;
+  /** Provider continuation tokens are opaque, unlike the original timestamp cursor. */
+  opaqueCursor?: boolean;
 }
 export const jsonHeaders = {
   "Content-Type": "application/json",
@@ -60,6 +67,8 @@ export class ReviewApi {
   private readonly pendingPages = new Map<string, Promise<UpstreamResponse>>();
   private readonly cursorSecret?: string;
   private readonly log: (message: string) => void;
+  private readonly router?: SourceRouter;
+  private readonly opaqueCursor: boolean;
   constructor(options: ReviewApiOptions = {}) {
     this.upstream = options.upstream ?? "http://127.0.0.1:3000";
     this.username = options.username ?? "";
@@ -67,6 +76,7 @@ export class ReviewApi {
     this.mapEmoji = options.mapEmoji ?? true;
     this.cursorSecret = options.cursorSecret;
     this.log = options.log ?? (() => {});
+    this.opaqueCursor = options.opaqueCursor ?? false;
     this.transport =
       options.transport ??
       new ApiEnhancedTransport(this.upstream, options.fetcher);
@@ -74,7 +84,58 @@ export class ReviewApi {
       options.aliases instanceof SongAliases
         ? options.aliases
         : new SongAliases(options.aliases);
-    this.lookup = new SongLookup(this.transport, aliases, this.log);
+    this.lookup = new SongLookup(
+      this.transport,
+      aliases,
+      this.log,
+      this.transport instanceof ProviderTransport ? 3 : 12,
+    );
+    if (options.sourceOrder) {
+      const endpoints = {
+        netease: this.upstream,
+        qq: options.qqUpstream,
+        kugou: options.kugouUpstream,
+      };
+      this.router = new SourceRouter(
+        options.sourceOrder,
+        (source) => {
+          const endpoint = endpoints[source];
+          if (!endpoint)
+            throw new TypeError(`Missing upstream URL for ${source}`);
+          if (source === "netease")
+            return {
+              endpoint,
+              fetch: (request) =>
+                new URL(request.url).pathname === "/comments"
+                  ? this.comments(request)
+                  : this.legacy(request),
+            };
+          const child = new ReviewApi({
+            upstream: endpoint,
+            mapEmoji: this.mapEmoji,
+            cursorSecret:
+              options.cursorSecret === undefined
+                ? undefined
+                : createHmac("sha256", options.cursorSecret)
+                    .update(
+                      JSON.stringify([
+                        "review-api provider cursor",
+                        source,
+                        endpoint,
+                      ]),
+                    )
+                    .digest("hex"),
+            transport: new ProviderTransport(source, endpoint, options.fetcher),
+            opaqueCursor: true,
+            log: (message) => this.log(`[${source}] ${message}`),
+          });
+          return { endpoint, fetch: (request) => child.fetch(request) };
+        },
+        options.cursorSecret ??
+          JSON.stringify([this.username, this.password, endpoints]),
+        this.log,
+      );
+    }
   }
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -82,6 +143,14 @@ export class ReviewApi {
       return new Response("", { headers: jsonHeaders });
     if (request.method !== "GET")
       return new Response("Page not found", { status: 404 });
+    if (this.router && ["/", "/comments"].includes(url.pathname)) {
+      const authError = this.authorizationError(
+        request,
+        url.pathname === "/comments",
+      );
+      if (authError) return jsonResponse(403, { error: authError });
+      return this.router.fetch(request);
+    }
     if (url.pathname === "/comments") return this.comments(request);
     if (url.pathname === "/") {
       try {
@@ -139,7 +208,7 @@ export class ReviewApi {
     page: number,
     sort: string,
   ): { id: number; upstream: string | null } | null {
-    if (cursor.length > 512) return null;
+    if (cursor.length > (this.opaqueCursor ? 2048 : 512)) return null;
     const parts = cursor.split(".");
     if (
       parts.length !== 3 ||
@@ -175,7 +244,9 @@ export class ReviewApi {
           ? String(value)
           : null;
     return timestamp !== null &&
-      (parseInteger(timestamp) ?? 0) > 0 &&
+      (this.opaqueCursor
+        ? timestamp.length <= 512
+        : (parseInteger(timestamp) ?? 0) > 0) &&
       timestamp !== previous
       ? timestamp
       : null;
@@ -268,7 +339,9 @@ export class ReviewApi {
             sortType: sort === "hot" ? "2" : "3",
             pageNo: String(page),
             pageSize: String(limit),
-            ...(sort === "latest" && page > 1
+            ...((sort === "latest" || this.opaqueCursor) &&
+            page > 1 &&
+            upstreamCursor
               ? { cursor: upstreamCursor! }
               : {}),
           },
@@ -340,7 +413,7 @@ export class ReviewApi {
       const hasMore =
         comments.length > 0 &&
         data.hasMore === true &&
-        (sort === "hot" || nextUpstream !== null);
+        ((!this.opaqueCursor && sort === "hot") || nextUpstream !== null);
       return jsonResponse(200, {
         comments: this.mapEmoji ? mapCommentListEmoji(comments) : comments,
         ...(sort === "hot" && page === 1 && Array.isArray(featured)
@@ -356,7 +429,7 @@ export class ReviewApi {
           ? {
               nextCursor: this.writeCursor(
                 songId,
-                sort === "latest" ? nextUpstream : null,
+                sort === "latest" || this.opaqueCursor ? nextUpstream : null,
                 queryScope,
                 page + 1,
               ),

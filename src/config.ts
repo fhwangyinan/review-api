@@ -1,4 +1,5 @@
 import type { ReviewApiOptions } from "./service.js";
+import type { CommentSource } from "./source-router.js";
 export interface Env {
   WYY_API_BASE_URL?: string;
   API_USERNAME?: string;
@@ -6,6 +7,9 @@ export interface Env {
   REVIEW_API_MAP_EMOJI?: string;
   SONG_ALIASES_JSON?: string;
   CURSOR_SECRET?: string;
+  REVIEW_API_SOURCE_ORDER?: string;
+  QQ_API_BASE_URL?: string;
+  KUGOU_API_BASE_URL?: string;
 }
 export function optionsFromEnv(env: Env): ReviewApiOptions {
   return {
@@ -17,5 +21,14 @@ export function optionsFromEnv(env: Env): ReviewApiOptions {
     ),
     aliases: env.SONG_ALIASES_JSON?.trim() || undefined,
     cursorSecret: env.CURSOR_SECRET,
+    ...(env.REVIEW_API_SOURCE_ORDER !== undefined
+      ? {
+          sourceOrder: env.REVIEW_API_SOURCE_ORDER.split(",").map((source) =>
+            source.trim().toLowerCase(),
+          ) as CommentSource[],
+        }
+      : {}),
+    qqUpstream: env.QQ_API_BASE_URL?.trim() || undefined,
+    kugouUpstream: env.KUGOU_API_BASE_URL?.trim() || undefined,
   };
 }

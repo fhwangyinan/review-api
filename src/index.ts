@@ -13,3 +13,5 @@ export {
   type UpstreamResponse,
 } from "./transport.js";
 export { optionsFromEnv, type Env } from "./config.js";
+export { ProviderTransport } from "./providers.js";
+export type { CommentSource } from "./source-router.js";

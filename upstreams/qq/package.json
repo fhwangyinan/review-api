@@ -1,0 +1,12 @@
+{
+  "name": "review-qq-upstream",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "@yakult-green-tea/qq-music-api": "3.3.9"
+  }
+}

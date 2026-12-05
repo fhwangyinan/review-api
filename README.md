@@ -43,6 +43,8 @@ Compose 同时启动评论服务和配套上游 API，通过内部网络连接�
 播放器 → 评论服务 → 上游 API
 ```
 
+默认只使用 api-enhanced。也可按环境变量指定 `netease,qq,kugou` 的优先级，前一来源没有评论时再查下一来源，每次只显示一个来源，见 [多来源配置与独立上游部署](docs/sources.md)。
+
 当前配套上游使用 api-enhanced；请求协议、登录和会话由上游维护。本项目负责匹配、选源和评论输出。已有上游时可复用，见 [Docker 完整教程](docs/docker.md#使用已有上游)。
 
 ## 验证和接入
@@ -98,6 +100,7 @@ docker compose up -d --no-deps review-api
 | 绿联 UGOS Pro                          | [Docker 项目部署](docs/nas/ugreen.md)          |
 | Cloudflare Workers                     | [Fork 与上游配置教程](docs/workers.md)         |
 | Vercel                                 | [Node.js Function 部署教程](docs/vercel.md)    |
+| 多来源优先级 / QQ / 酷狗               | [逐级查询与部署](docs/sources.md)             |
 | 自定义域名 / 国内访问                  | [域名绑定与访问优化](docs/domains.md)          |
 | Node.js / npm 模块 / 本地开发          | [Node.js 教程](docs/node.md)                   |
 | 上游的部署与文档                       | [上游 API 指南](docs/upstream.md)              |

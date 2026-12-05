@@ -1,0 +1,12 @@
+{
+  "name": "review-kugou-upstream",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "kugoumusicapi": "https://github.com/MakcRe/KuGouMusicApi/archive/43136d7efbdecf46db9f15669237f082a70e2e6d.tar.gz"
+  }
+}

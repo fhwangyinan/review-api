@@ -7,6 +7,9 @@
 | 变量                   | 默认                                                               | 作用与适用环境                                                           |
 | ---------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | `WYY_API_BASE_URL`     | Node.js / Docker 为 `http://127.0.0.1:3000`；Workers / Vercel 必填 | Node.js / Docker / Workers / Vercel；外部 api-enhanced 的 HTTP(S) 根地址 |
+| `REVIEW_API_SOURCE_ORDER` | 未配置时保持原来的单来源行为 | 逗号分隔的来源顺序，如 `netease,qq,kugou`，不允许重复或未知名称 |
+| `QQ_API_BASE_URL` | 未配置 | 启用 `qq` 时必填，QQ 独立上游 HTTP(S) 根地址 |
+| `KUGOU_API_BASE_URL` | 未配置 | 启用 `kugou` 时必填，酷狗独立上游 HTTP(S) 根地址 |
 | `API_USERNAME`         | 空                                                                 | 访问令牌计算字段；与密码都为空时不鉴权                                   |
 | `API_PASSWORD`         | 空                                                                 | 任一鉴权字段非空即启用鉴权，不是 Basic Auth                              |
 | `REVIEW_API_MAP_EMOJI` | 开启                                                               | `false`、`0`、`off`、`no` 关闭；忽略大小写与两端空白                     |
@@ -14,6 +17,8 @@
 | `SONG_ALIASES_JSON`    | 未配置                                                             | 以歌曲 ID 为键的别名 JSON 文本                                           |
 | `SONG_ALIASES_FILE`    | 未配置                                                             | 仅 Node.js / Docker；别名 JSON 文件路径，优先于 JSON 变量                |
 | `PORT`                 | `8383`                                                             | 仅 Node.js / Docker；HTTP 监听端口，绑定 `0.0.0.0`                       |
+
+来源顺序与可用上游见 [多来源配置](sources.md)。云端仅在启用 `netease` 时要求 `WYY_API_BASE_URL`；每个启用来源都必须有对应地址。没有配置顺序时，新增地址不会自动改变原有行为。
 
 `WYY_API_BASE_URL` 会去掉两端空白。Node.js 与模块调用未配置时使用本地 api-enhanced 默认地址；Workers / Vercel 未配置时返回 HTTP 500 和明确的缺少上游配置提示。不要填本服务自己的地址或具体的 `/search` 路径。api-enhanced 需要支持歌曲/艺人/专辑搜索、详情、目录和评论等接口；普通的 JSON 评论数组或 HTML 页面不能代替 api-enhanced。
 
@@ -65,6 +70,8 @@ wyy_api_base_url=http://127.0.0.1:3000
 
 Workers / Vercel 将整个 JSON 文本填入 `SONG_ALIASES_JSON`。Node.js 可选择 JSON 变量或 `SONG_ALIASES_FILE`；Docker 挂载文件方式见 [Docker 文档](docker.md#自定义别名和配置文件)。Node.js 修改后重启，Workers 修改变量后保存/部署。
 
+自定义数字 ID 别名只用于原有来源，不会套用于 QQ 或酷狗相同数字的 ID。新增来源暂不支持艺人/专辑目录补查。
+
 别名用于补充本地与上游的名称差异，不会凭空产生上游不存在的歌曲或评论。加入 ID 前，先在上游核对歌曲、艺人和版本，避免把翻唱或现场条目当作原版别名。
 
 ## 表情映射
@@ -108,3 +115,5 @@ Workers / Vercel 将整个 JSON 文本填入 `SONG_ALIASES_JSON`。Node.js 可�
 与 api-enhanced 的缓存可以同时使用，不会自动禁用或绕过上游缓存。评论内容的新鲜度可能叠加：例如上游缓存约 2 分钟，本层再缓存最多 60 秒，极端情况下看到的内容可能约 3 分钟前。若上游提供 `Cache-Control` 的剩余有效期与 `Age`，本层会采用更短的期限；`no-store`、`no-cache`、`private` 则不缓存。不保存或回放上游 `Set-Cookie`。具体说明见 [上游缓存](upstream.md#与上游缓存配合)。
 
 现代 `/comments` 的搜索与评论回退共享十秒预算。内存缓存回收、部署更新、不同实例等可能导致重新请求上游。签名游标会固定选中的歌曲 ID，不要求翻页落在同一个实例；各实例的上游与签名配置须一致。
+
+多来源模式按顺序执行，每个来源沿用十秒预算，三个来源全部超时的情况下可能接近三十秒；不是三个来源并发查询。上一来源已有评论时立即返回。缓存与请求合并在各来源实例中分别生效，不跨平台复用 ID 或响应。

@@ -53,6 +53,7 @@ export class SongLookup {
     readonly transport: Transport,
     readonly aliases = new SongAliases(),
     readonly log: (message: string) => void = () => {},
+    readonly commentProbeLimit = 12,
   ) {}
   async find(
     query: SongQuery,
@@ -320,7 +321,7 @@ export class SongLookup {
     elapsed: Deadline,
   ): Promise<number> {
     if (candidates.length === 1) return candidates[0].track.id;
-    const sources = candidates.slice(0, 12);
+    const sources = candidates.slice(0, this.commentProbeLimit);
     let choice = 0,
       bestTotal = 0,
       foundComments = false;

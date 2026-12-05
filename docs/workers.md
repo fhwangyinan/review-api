@@ -147,3 +147,7 @@ CLI 添加 Secret 可使用 `npx wrangler secret put API_PASSWORD`，其他字�
 短期缓存搜索和评论无需配置额外服务，重启或实例回收后可以丢失。缓存不能限制所有实例的总请求量，具体有效期与上游缓存配合见 [缓存说明](configuration.md#缓存与请求预算)。
 
 Workers 计划存在 CPU、子请求和请求量限制，复杂冷缓存查询不保证总能落在免费额度内。部署后查看 Metrics、CPU time 与运行日志；具体额度见 [Workers Limits](https://developers.cloudflare.com/workers/platform/limits/)。上游平台也可能存在网络、冷启动和请求限制，按对应平台文档配置，错误排查见 [排错指南](troubleshooting.md)。
+
+## 可选多来源部署
+
+默认保持单来源。QQ 与酷狗各部署为独立服务，再在评论服务中配置地址及查询顺序；完整步骤、支持的接口与限制见 [多来源与独立上游部署](sources.md)。Vercel 的 Root Directory 分别选择 `upstreams/qq` 与 `upstreams/kugou`，评论服务继续使用仓库根目录。

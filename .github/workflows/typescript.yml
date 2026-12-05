@@ -17,6 +17,11 @@ jobs:
       - run: npm ci
       - run: npm run validate
       - run: npm audit
+      - name: Validate standalone read-only upstreams
+        run: |
+          npm ci --prefix upstreams/qq --omit=dev --ignore-scripts --legacy-peer-deps
+          npm ci --prefix upstreams/kugou --omit=dev --ignore-scripts --legacy-peer-deps
+          npm run test:upstreams
       - name: Verify Vercel function with the official builder
         run: |
           npm install --prefix "$RUNNER_TEMP/review-vercel-tools" --ignore-scripts --no-audit --no-fund @vercel/node@36.0.0
