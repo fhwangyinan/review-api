@@ -4,7 +4,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export type CommentSource = "netease" | "qq" | "kugou";
 interface Backend {
   endpoint: string;
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, onRecovery?: () => void): Promise<Response>;
+  prefetch?(request: Request, signal: AbortSignal): Promise<void>;
 }
 const json = (status: number, body: unknown) =>
   Response.json(body, {
@@ -24,6 +25,7 @@ export class SourceRouter {
     make: (source: CommentSource) => Backend,
     private readonly secret: string,
     private readonly log: (message: string) => void,
+    private readonly prefetchEnabled = true,
   ) {
     if (
       !order.length ||
@@ -103,25 +105,10 @@ export class SourceRouter {
       } else
         return json(400, { error: "Invalid cursor. Reload the first page." });
     }
-    let error: Response | undefined,
-      empty = false;
-    for (const source of selected ? [selected] : this.order) {
-      if (
-        !legacy &&
-        source === "kugou" &&
-        url.searchParams.get("sort") === "latest"
-      ) {
-        const unsupported = json(501, {
-          error: "This comment source does not support latest sorting",
-        });
-        if (selected) return unsupported;
-        error ??= unsupported;
-        this.log("Comment source: kugou latest sorting unavailable");
-        continue;
-      }
+    const supported = (source: CommentSource) =>
+      legacy || source !== "kugou" || url.searchParams.get("sort") !== "latest";
+    const requestFor = (source: CommentSource) => {
       const childUrl = new URL(url);
-      if (request.signal.aborted)
-        return json(499, { error: "Request cancelled" });
       if (legacy) {
         childUrl.pathname = "/comments";
         childUrl.searchParams.set("title", url.searchParams.get("song_name")!);
@@ -138,81 +125,133 @@ export class SourceRouter {
         childUrl.searchParams.delete("cursor");
       }
       if (inner) childUrl.searchParams.set("cursor", inner);
-      // Authentication was checked by the public service. Never forward its credentials to an upstream.
-      if (source !== "netease") childUrl.searchParams.delete("token");
       const headers = new Headers(request.headers);
-      if (source !== "netease") headers.delete("authorization");
-      let response: Response;
-      try {
-        response = await this.backends
-          .get(source)!
-          .fetch(new Request(childUrl, { headers, signal: request.signal }));
-      } catch {
-        response = json(502, { error: "Comment source request failed" });
+      if (source !== "netease") {
+        childUrl.searchParams.delete("token");
+        headers.delete("authorization");
       }
-      const body = await response
-        .clone()
-        .json()
-        .catch(() => null);
-      if (response.status === 400 || response.status === 403) return response;
-      if (!response.ok || !body || !Array.isArray(body.comments)) {
-        if (selected) return response;
-        error ??= response.ok
-          ? json(502, { error: "Invalid comment source response" })
-          : response;
-        this.log(`Comment source: ${source} unavailable`);
-        continue;
+      return new Request(childUrl, { headers, signal: request.signal });
+    };
+    const warmed = new Set<CommentSource>();
+    let warmController: AbortController | undefined;
+    const stopPrefetch = () => warmController?.abort();
+    const prefetchNext = (source: CommentSource) => {
+      if (!this.prefetchEnabled || selected || request.signal.aborted) return;
+      const next = this.order
+        .slice(this.order.indexOf(source) + 1)
+        .find(supported);
+      if (!next || warmed.has(next)) return;
+      const backend = this.backends.get(next)!;
+      if (!backend.prefetch) return;
+      warmed.add(next);
+      stopPrefetch();
+      const controller = new AbortController();
+      warmController = controller;
+      const signal = AbortSignal.any([request.signal, controller.signal]);
+      // Only the active source can trigger a single next-source warmup. A warmup cannot recurse.
+      void Promise.resolve()
+        .then(async () => {
+          if (signal.aborted) return;
+          this.log(`Comment source: ${next} prefetch`);
+          await backend.prefetch!(requestFor(next), signal);
+        })
+        .catch(() => {});
+    };
+    request.signal.addEventListener("abort", stopPrefetch, { once: true });
+    try {
+      let error: Response | undefined,
+        empty = false;
+      for (const source of selected ? [selected] : this.order) {
+        if (
+          !legacy &&
+          source === "kugou" &&
+          url.searchParams.get("sort") === "latest"
+        ) {
+          const unsupported = json(501, {
+            error: "This comment source does not support latest sorting",
+          });
+          if (selected) return unsupported;
+          error ??= unsupported;
+          this.log("Comment source: kugou latest sorting unavailable");
+          continue;
+        }
+        if (request.signal.aborted)
+          return json(499, { error: "Request cancelled" });
+        let response: Response;
+        try {
+          response = await this.backends
+            .get(source)!
+            .fetch(requestFor(source), () => prefetchNext(source));
+        } catch {
+          response = json(502, { error: "Comment source request failed" });
+        }
+        const body = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        if (response.status === 400 || response.status === 403) return response;
+        if (!response.ok || !body || !Array.isArray(body.comments)) {
+          if (selected) return response;
+          error ??= response.ok
+            ? json(502, { error: "Invalid comment source response" })
+            : response;
+          this.log(`Comment source: ${source} unavailable`);
+          continue;
+        }
+        const hasComments =
+          body.comments.length > 0 ||
+          (Array.isArray(body.hotComments) && body.hotComments.length > 0);
+        if (!hasComments && !selected) {
+          empty = true;
+          this.log(`Comment source: ${source} empty`);
+          continue;
+        }
+        if (typeof body.nextCursor === "string") {
+          const payload = Buffer.from(
+            JSON.stringify([source, body.nextCursor, page + 1]),
+          ).toString("base64url");
+          body.nextCursor = `ms1.${payload}.${this.signature(payload, url)}`;
+        }
+        this.log(`Comment source: ${source} selected`);
+        if (legacy) {
+          const seen = new Set<string>();
+          const comments = [
+            ...(Array.isArray(body.hotComments) ? body.hotComments : []),
+            ...body.comments,
+          ].filter((c) => {
+            const id = String(c.commentId);
+            if (seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          return json(200, {
+            code: 200,
+            msg: "success",
+            source,
+            body: comments.map((c) => ({
+              nick: c.user?.nickname ?? "",
+              avatarurl: c.user?.avatarUrl ?? "",
+              content: c.content ?? "",
+              praiseNum: c.likedCount ?? 0,
+              createTime: Math.trunc((c.time ?? 0) / 1000),
+              commentId: String(c.commentId),
+              type: 2,
+            })),
+          });
+        }
+        return json(response.status, { ...body, source });
       }
-      const hasComments =
-        body.comments.length > 0 ||
-        (Array.isArray(body.hotComments) && body.hotComments.length > 0);
-      if (!hasComments && !selected) {
-        empty = true;
-        this.log(`Comment source: ${source} empty`);
-        continue;
-      }
-      if (typeof body.nextCursor === "string") {
-        const payload = Buffer.from(
-          JSON.stringify([source, body.nextCursor, page + 1]),
-        ).toString("base64url");
-        body.nextCursor = `ms1.${payload}.${this.signature(payload, url)}`;
-      }
-      this.log(`Comment source: ${source} selected`);
-      if (legacy) {
-        const seen = new Set<string>();
-        const comments = [
-          ...(Array.isArray(body.hotComments) ? body.hotComments : []),
-          ...body.comments,
-        ].filter((c) => {
-          const id = String(c.commentId);
-          if (seen.has(id)) return false;
-          seen.add(id);
-          return true;
-        });
-        return json(200, {
-          code: 200,
-          msg: "success",
-          source,
-          body: comments.map((c) => ({
-            nick: c.user?.nickname ?? "",
-            avatarurl: c.user?.avatarUrl ?? "",
-            content: c.content ?? "",
-            praiseNum: c.likedCount ?? 0,
-            createTime: Math.trunc((c.time ?? 0) / 1000),
-            commentId: String(c.commentId),
-            type: 2,
-          })),
-        });
-      }
-      return json(response.status, { ...body, source });
+      if (empty)
+        return json(
+          200,
+          legacy
+            ? { code: 200, msg: "success", body: [], source: null }
+            : { comments: [], total: 0, hasMore: false, source: null },
+        );
+      return error ?? json(502, { error: "No comment source available" });
+    } finally {
+      request.signal.removeEventListener("abort", stopPrefetch);
+      stopPrefetch();
     }
-    if (empty)
-      return json(
-        200,
-        legacy
-          ? { code: 200, msg: "success", body: [], source: null }
-          : { comments: [], total: 0, hasMore: false, source: null },
-      );
-    return error ?? json(502, { error: "No comment source available" });
   }
 }

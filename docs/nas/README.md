@@ -45,7 +45,7 @@
 
 ## 来源优先级与旧版升级
 
-在 `review-api.environment` 里修改 `REVIEW_API_SOURCE_ORDER: "netease,qq,kugou"`。顺序从左到右，前一个来源没有评论时再查下一个，只显示一个来源；例如 `"qq,netease,kugou"` 优先查 QQ。两个新增地址保持 `http://qq-api:3000` 与 `http://kugou-api:3000`，无需对 NAS 映射这两个端口。
+在 `review-api.environment` 里修改 `REVIEW_API_SOURCE_ORDER: "netease,qq,kugou"`。顺序从左到右，前一个来源没有评论时再查下一个，只显示一个来源；例如 `"qq,netease,kugou"` 优先查 QQ。`REVIEW_API_PREFETCH: "true"` 允许在普通搜索未命中时预取下一来源，想减少额外请求可改为 `"false"`，返回优先级不变。两个新增地址保持 `http://qq-api:3000` 与 `http://kugou-api:3000`，无需对 NAS 映射这两个端口。
 
 旧项目只有两个服务时，把新版模板的 `qq-api`、`kugou-api` 服务、对应 `depends_on` 和三个新增环境变量合并到原项目，保留自己的端口、密码和文件挂载，再拉取镜像并重新部署。仅更新旧容器镜像不会自动启用新来源。单来源可设为 `"netease"`，并删除不用的服务及依赖。
 

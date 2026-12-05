@@ -19,11 +19,14 @@ export class DeadlineError extends Error {
 }
 export class Deadline {
   readonly end: number;
-  constructor(milliseconds = 10000) {
+  constructor(
+    milliseconds = 10000,
+    readonly signal?: AbortSignal,
+  ) {
     this.end = performance.now() + milliseconds;
   }
   get remaining() {
-    return Math.max(0, this.end - performance.now());
+    return this.signal?.aborted ? 0 : Math.max(0, this.end - performance.now());
   }
   get expired() {
     return this.remaining <= 0;

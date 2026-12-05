@@ -25,6 +25,7 @@ export interface ReviewApiOptions {
   cursorSecret?: string;
   log?: (message: string) => void;
   sourceOrder?: CommentSource[];
+  prefetch?: boolean;
   qqUpstream?: string;
   kugouUpstream?: string;
   /** Provider continuation tokens are opaque, unlike the original timestamp cursor. */
@@ -106,10 +107,11 @@ export class ReviewApi {
           if (source === "netease")
             return {
               endpoint,
-              fetch: (request) =>
+              fetch: (request, onRecovery) =>
                 new URL(request.url).pathname === "/comments"
-                  ? this.comments(request)
+                  ? this.comments(request, onRecovery)
                   : this.legacy(request),
+              prefetch: (request, signal) => this.prefetch(request, signal),
             };
           const child = new ReviewApi({
             upstream: endpoint,
@@ -130,15 +132,20 @@ export class ReviewApi {
             opaqueCursor: true,
             log: (message) => this.log(`[${source}] ${message}`),
           });
-          return { endpoint, fetch: (request) => child.fetch(request) };
+          return {
+            endpoint,
+            fetch: (request, onRecovery) => child.fetch(request, onRecovery),
+            prefetch: (request, signal) => child.prefetch(request, signal),
+          };
         },
         options.cursorSecret ??
           JSON.stringify([this.username, this.password, endpoints]),
         this.log,
+        options.prefetch ?? true,
       );
     }
   }
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, onRecovery?: () => void): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS")
       return new Response("", { headers: jsonHeaders });
@@ -152,7 +159,7 @@ export class ReviewApi {
       if (authError) return jsonResponse(403, { error: authError });
       return this.router.fetch(request);
     }
-    if (url.pathname === "/comments") return this.comments(request);
+    if (url.pathname === "/comments") return this.comments(request, onRecovery);
     if (url.pathname === "/") {
       try {
         return await this.legacy(request);
@@ -285,7 +292,40 @@ export class ReviewApi {
       return { code: 504, body: null };
     }
   }
-  async comments(request: Request): Promise<Response> {
+  /** At most one ordinary search and one confident comment page, using the existing raw-response cache. */
+  async prefetch(request: Request, signal: AbortSignal): Promise<void> {
+    const params = new URL(request.url).searchParams;
+    const raw = Number(params.get("duration"));
+    const query: SongQuery = {
+      title: params.get("title")?.trim() ?? "",
+      artist: params.get("artist")?.trim() ?? "",
+      album: params.get("album")?.trim() ?? "",
+      duration: Number.isFinite(raw) && raw > 0 ? raw : null,
+    };
+    if (!query.title || signal.aborted) return;
+    const elapsed = new Deadline(5000, signal);
+    const id = await this.lookup.prime(query, elapsed);
+    if (id === null || elapsed.expired) return;
+    const limit = Math.max(
+      1,
+      Math.min(100, parseInteger(params.get("limit") ?? "") ?? 20),
+    );
+    await this.transport.request(
+      "/comment/new",
+      {
+        type: "0",
+        id: String(id),
+        sortType: params.get("sort") === "latest" ? "3" : "2",
+        pageNo: "1",
+        pageSize: String(limit),
+      },
+      AbortSignal.any([
+        signal,
+        AbortSignal.timeout(Math.max(1, Math.ceil(elapsed.remaining))),
+      ]),
+    );
+  }
+  async comments(request: Request, onRecovery?: () => void): Promise<Response> {
     const params = new URL(request.url).searchParams,
       authError = this.authorizationError(request, true);
     if (authError) return jsonResponse(403, { error: authError });
@@ -324,7 +364,8 @@ export class ReviewApi {
     const elapsed = new Deadline();
     try {
       let songId =
-        pageCursor?.id ?? (await this.lookup.find(query, null, elapsed));
+        pageCursor?.id ??
+        (await this.lookup.find(query, null, elapsed, onRecovery));
       if (songId === null)
         return jsonResponse(200, { comments: [], total: 0, hasMore: false });
       const upstreamCursor = pageCursor?.upstream ?? cursor;
@@ -375,6 +416,7 @@ export class ReviewApi {
           (empty || retryable) &&
           !elapsed.expired
         ) {
+          onRecovery?.();
           triedAlternative = true;
           try {
             const alternative = await this.lookup.find(query, songId, elapsed);

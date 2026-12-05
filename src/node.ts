@@ -44,6 +44,11 @@ const rawPort = process.env.PORT ?? config.default_port ?? "8383",
 if (!Number.isInteger(port) || port < 0 || port > 65535)
   throw new Error("Invalid PORT");
 const server = createServer(async (req, res) => {
+  const controller = new AbortController();
+  const disconnected = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.once("close", disconnected);
   try {
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) {
@@ -55,15 +60,20 @@ const server = createServer(async (req, res) => {
     const request = new Request(new URL(req.url ?? "/", "http://localhost"), {
       method: req.method,
       headers,
+      signal: controller.signal,
     });
     const response = await api.fetch(request);
+    if (res.destroyed) return;
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
+    if (res.destroyed) return;
     console.error("Request failed");
     if (!res.headersSent)
       res.writeHead(500, { "Content-Type": "application/json" });
     res.end('{"error":"Internal server error"}');
+  } finally {
+    res.removeListener("close", disconnected);
   }
 });
 server.listen(port, "0.0.0.0", () =>

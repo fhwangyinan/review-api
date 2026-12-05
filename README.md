@@ -23,6 +23,7 @@ services:
     environment:
       WYY_API_BASE_URL: http://api-enhanced:3000
       REVIEW_API_SOURCE_ORDER: "${REVIEW_API_SOURCE_ORDER:-netease,qq,kugou}"
+      REVIEW_API_PREFETCH: "${REVIEW_API_PREFETCH:-true}"
       QQ_API_BASE_URL: http://qq-api:3000
       KUGOU_API_BASE_URL: http://kugou-api:3000
       API_USERNAME: "${REVIEW_API_USERNAME:-}"
@@ -87,10 +88,12 @@ REVIEW_API_USERNAME=
 REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
 REVIEW_API_SOURCE_ORDER=netease,qq,kugou
+REVIEW_API_PREFETCH=true
 ```
 
 - 修改 `REVIEW_API_PORT` 调整宿主机端口，容器内保持 `8383`。
 - 用户名和密码都留空时不启用鉴权；填写后按 [鉴权说明](docs/api.md#鉴权) 生成令牌。
+- 普通搜索没有可信候选时，默认提前预取下一来源的轻量查询；需要严格串行可设 `REVIEW_API_PREFETCH=false`。
 - 来源顺序从左到右，有评论就停止；例如 `qq,netease,kugou` 优先查询 QQ。
 - 表情映射默认开启，设为 `false` 保留原文字标签。
 

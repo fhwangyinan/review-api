@@ -12,6 +12,7 @@ services:
     environment:
       WYY_API_BASE_URL: http://api-enhanced:3000
       REVIEW_API_SOURCE_ORDER: "${REVIEW_API_SOURCE_ORDER:-netease,qq,kugou}"
+      REVIEW_API_PREFETCH: "${REVIEW_API_PREFETCH:-true}"
       QQ_API_BASE_URL: http://qq-api:3000
       KUGOU_API_BASE_URL: http://kugou-api:3000
       API_USERNAME: "${REVIEW_API_USERNAME:-}"

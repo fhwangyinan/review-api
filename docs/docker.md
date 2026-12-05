@@ -61,6 +61,7 @@ REVIEW_API_USERNAME=
 REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
 REVIEW_API_SOURCE_ORDER=netease,qq,kugou
+REVIEW_API_PREFETCH=true
 ```
 
 | 设置                         | 效果                                      |
@@ -76,7 +77,7 @@ REVIEW_API_SOURCE_ORDER=netease,qq,kugou
 
 ## 来源顺序与旧版升级
 
-从 v1.5.0 起，默认 Compose 启动四个独立服务，按 `netease,qq,kugou` 逐级查询；有评论就停止，分页固定来源。设置 `.env` 中的 `REVIEW_API_SOURCE_ORDER=qq,netease,kugou` 可调整优先级。匹配能力、排序限制和缓存见 [多来源说明](sources.md)。
+从 v1.5.0 起，默认 Compose 启动四个独立服务，按 `netease,qq,kugou` 逐级查询；有评论就停止，分页固定来源。设置 `.env` 中的 `REVIEW_API_SOURCE_ORDER=qq,netease,kugou` 可调整优先级。普通搜索未命中时默认预取下一来源的轻量查询，设置 `REVIEW_API_PREFETCH=false` 可恢复严格串行。匹配能力、排序限制、额外请求范围和缓存见 [多来源说明](sources.md)。
 
 升级旧的双服务项目时，保存现有端口、鉴权和别名配置，将新版 `compose.yaml` 的两个新增上游服务、`depends_on` 条目与三个新增环境变量合并进原文件，再拉取并重建：
 

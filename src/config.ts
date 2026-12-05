@@ -8,6 +8,7 @@ export interface Env {
   SONG_ALIASES_JSON?: string;
   CURSOR_SECRET?: string;
   REVIEW_API_SOURCE_ORDER?: string;
+  REVIEW_API_PREFETCH?: string;
   QQ_API_BASE_URL?: string;
   KUGOU_API_BASE_URL?: string;
 }
@@ -21,6 +22,9 @@ export function optionsFromEnv(env: Env): ReviewApiOptions {
     ),
     aliases: env.SONG_ALIASES_JSON?.trim() || undefined,
     cursorSecret: env.CURSOR_SECRET,
+    prefetch: !["false", "0", "off", "no"].includes(
+      env.REVIEW_API_PREFETCH?.trim().toLowerCase() ?? "",
+    ),
     ...(env.REVIEW_API_SOURCE_ORDER !== undefined
       ? {
           sourceOrder: env.REVIEW_API_SOURCE_ORDER.split(",").map((source) =>

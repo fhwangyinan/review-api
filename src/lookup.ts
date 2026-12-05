@@ -43,7 +43,14 @@ type ArtistResolution = {
 };
 export class SongLookup {
   private cache = new Map<string, { value: number; expires: number }>();
-  private pending = new Map<string, Promise<number | null>>();
+  private pending = new Map<
+    string,
+    {
+      work: Promise<number | null>;
+      recovering: boolean;
+      listeners: Set<() => void>;
+    }
+  >();
   private commentCounts = new Map<number, { value: Count; expires: number }>();
   private artistNameCache = new Map<
     string,
@@ -60,23 +67,45 @@ export class SongLookup {
     query: SongQuery,
     emptySource: number | null = null,
     deadline = new Deadline(),
+    onRecovery?: () => void,
   ): Promise<number | null> {
     const key = JSON.stringify(query),
       found = cached(this.cache, key);
     if (emptySource === null && found !== undefined) return found;
     if (deadline.expired) throw new DeadlineError();
     const pendingKey = key + ":" + emptySource;
-    let work = this.pending.get(pendingKey);
-    if (!work) {
-      work = this.findUncached(query, emptySource, deadline)
+    let entry = this.pending.get(pendingKey);
+    if (!entry) {
+      const next = {
+        work: Promise.resolve<number | null>(null),
+        recovering: false,
+        listeners: new Set<() => void>(),
+      };
+      next.work = Promise.resolve()
+        .then(() =>
+          this.findUncached(query, emptySource, deadline, () => {
+            if (next.recovering) return;
+            next.recovering = true;
+            for (const notify of next.listeners) notify();
+          }),
+        )
         .then((id) => {
           if (id !== null) remember(this.cache, key, id, 15 * 60000, 128);
           return id;
         })
         .finally(() => this.pending.delete(pendingKey));
-      this.pending.set(pendingKey, work);
+      entry = next;
+      this.pending.set(pendingKey, entry);
     }
-    return within(work, deadline.remaining);
+    if (onRecovery) {
+      entry.listeners.add(onRecovery);
+      if (entry.recovering) onRecovery();
+    }
+    try {
+      return await within(entry.work, deadline.remaining);
+    } finally {
+      if (onRecovery) entry.listeners.delete(onRecovery);
+    }
   }
   tracks(songs: unknown): Track[] {
     return maps(songs)
@@ -106,7 +135,10 @@ export class SongLookup {
       const response = await this.transport.request(
         path,
         params,
-        AbortSignal.timeout(Math.max(1, Math.ceil(ms))),
+        AbortSignal.any([
+          AbortSignal.timeout(Math.max(1, Math.ceil(ms))),
+          ...(elapsed.signal ? [elapsed.signal] : []),
+        ]),
       );
       return response.code === 200 &&
         isMap(response.body) &&
@@ -114,6 +146,7 @@ export class SongLookup {
         ? response.body
         : null;
     } catch (error) {
+      if (elapsed.signal?.aborted) return null;
       this.log(
         "Upstream request failed: " +
           (error instanceof Error ? error.message : String(error)),
@@ -146,10 +179,37 @@ export class SongLookup {
     const simple = simplified(normalized);
     return simple !== keywords ? simple : traditional(normalized);
   }
+  /** Warm one ordinary search; do not expand into catalog or alternative searches. */
+  async prime(query: SongQuery, elapsed: Deadline): Promise<number | null> {
+    const hit = cached(this.cache, JSON.stringify(query));
+    if (hit !== undefined) return hit;
+    const tracks = await this.search(
+      "/search",
+      [query.title, query.artist].filter(Boolean).join(" "),
+      elapsed,
+    );
+    if (!tracks || elapsed.expired) return null;
+    const matcher = new Matcher(query);
+    matcher.noteSearch(tracks);
+    const match = matcher.best(tracks);
+    if (!match.confident) return null;
+    const id = match.candidates[0].track.id;
+    const conflictingAlias = [...this.aliases.byId].some(
+      ([other, alias]) =>
+        other !== id &&
+        alias.titles.some(
+          (title) => matcher.title.matches(new Title(title).name) >= 2,
+        ),
+    );
+    if (conflictingAlias) return null;
+    remember(this.cache, JSON.stringify(query), id, 15 * 60000, 128);
+    return id;
+  }
   private async findUncached(
     query: SongQuery,
     emptySource: number | null,
     elapsed: Deadline,
+    onRecovery: () => void,
   ): Promise<number | null> {
     const matcher = new Matcher(query),
       keywords = [query.title, query.artist].filter(Boolean).join(" "),
@@ -170,6 +230,7 @@ export class SongLookup {
       aliasIds.every((id) => id === initial.candidates[0].track.id)
     )
       return initial.candidates[0].track.id;
+    if (!initial.candidates.length) onRecovery();
     const radioSearch = matcher.radioSearchUseful(tracks.values()),
       relaxedTitle = matcher.relaxedSearchTitle;
     const cloudKeywords = new Set([
@@ -197,6 +258,7 @@ export class SongLookup {
         this.merge(tracks, page);
       }
     let match = matcher.best(tracks.values());
+    if (!match.candidates.length) onRecovery();
     if (
       emptySource === null &&
       match.confident &&
