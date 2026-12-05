@@ -16,3 +16,6 @@ docs
 .image-artifacts
 .vercel
 test-vercel
+**/node_modules
+**/.vercel
+upstreams/test

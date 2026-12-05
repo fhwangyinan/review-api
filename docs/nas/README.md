@@ -7,7 +7,7 @@
 ## 部署前准备
 
 1. 安装并启动 NAS 的 Docker 或 Container Manager 应用。
-2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能从 `ghcr.io` 下载两个服务的镜像。
+2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能从 `ghcr.io` 下载四个服务的镜像。
 3. 在文件管理中创建 `docker/review-api` 等项目目录，保存编排文件及自己的配置。这里是目录示例，存储池与共享文件夹名称按实际环境选择。
 4. 确认 NAS 的 `8383` 端口可用；被占用时按下文改端口。
 
@@ -19,12 +19,14 @@
 
 若平台要求文件名为 `docker-compose.yml`，保存时改成该名称即可，文件内容不变。通过 SSH 部署可直接使用主目录的 [compose.yaml](../../compose.yaml) 和 [通用 Docker 教程](../docker.md)。两份模板选择一份即可。
 
-项目内应有两个服务：
+新版模板内应有四个服务：
 
 | 服务           | 作用               | 网络                          |
 | -------------- | ------------------ | ----------------------------- |
 | `review-api`   | 评论匹配与对外接口 | 映射 `NAS:8383 → 容器:8383`   |
-| `api-enhanced` | 配套上游 API       | 仅供项目内部访问，端口 `3000` |
+| `api-enhanced` | 默认来源上游 API | 仅供项目内部访问，端口 `3000` |
+| `qq-api` | QQ 只读上游 | 仅供项目内部访问，端口 `3000` |
+| `kugou-api` | 酷狗只读上游 | 仅供项目内部访问，端口 `3000` |
 
 保留 `WYY_API_BASE_URL: http://api-enhanced:3000`，由 Compose 建立内部网络。无需切换为 host 网络，也不需要额外映射上游端口。
 
@@ -40,6 +42,14 @@
 | 固定镜像版本 | `review-api.image` 标签                       | 将 `latest` 换成已发布版本 |
 
 改端口后同步修改客户端地址；不要改容器内 `8383` 或上游内部 `3000`。修改环境变量后要由项目配置重新部署，单纯重启容器不会注入新配置。
+
+## 来源优先级与旧版升级
+
+在 `review-api.environment` 里修改 `REVIEW_API_SOURCE_ORDER: "netease,qq,kugou"`。顺序从左到右，前一个来源没有评论时再查下一个，只显示一个来源；例如 `"qq,netease,kugou"` 优先查 QQ。两个新增地址保持 `http://qq-api:3000` 与 `http://kugou-api:3000`，无需对 NAS 映射这两个端口。
+
+旧项目只有两个服务时，把新版模板的 `qq-api`、`kugou-api` 服务、对应 `depends_on` 和三个新增环境变量合并到原项目，保留自己的端口、密码和文件挂载，再拉取镜像并重新部署。仅更新旧容器镜像不会自动启用新来源。单来源可设为 `"netease"`，并删除不用的服务及依赖。
+
+多来源最坏耗时可能接近三十秒，反向代理应留出相应余量；酷狗暂不提供最新排序。详细配置见 [多来源说明](../sources.md)。
 
 ## 鉴权
 
@@ -57,7 +67,7 @@ node --input-type=module -e 'import {createHash} from "node:crypto"; console.log
 
 从局域网电脑访问 `http://NAS的IP:8383/comments`。未开启鉴权且缺少参数时，预期是 `400` 和 `title is required`，不是网页管理界面。然后按 [接口示例](../api.md#请求第一页) 查询真实歌曲，确认上游与匹配也能正常工作。
 
-日志中 `Server listening on port 8383` 表示评论服务开始监听，两个容器都应保持运行。`depends_on` 不等待上游完成启动，刚部署的短暂失败可稍后重试。
+日志中 `Server listening on port 8383` 表示评论服务开始监听，四个容器都应保持运行。`depends_on` 不等待上游完成启动，刚部署的短暂失败可稍后重试。
 
 ## 更新与保留配置
 

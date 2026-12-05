@@ -40,3 +40,23 @@ jobs:
             node scripts/image-size-report.mjs "$archive" "$architecture" | tee ".image-artifacts/size-$architecture.json"
             bash scripts/smoke-container.sh "$image" "linux/$architecture"
           done
+
+  upstream-containers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        source: [qq, kugou]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build and exercise both upstream architectures
+        env:
+          UPSTREAM: ${{ matrix.source }}
+        run: |
+          for architecture in amd64 arm64; do
+            image="review-api-$UPSTREAM:check-$architecture"
+            docker buildx build --platform "linux/$architecture" --tag "$image" \
+              --file upstreams/Dockerfile --build-arg "UPSTREAM=$UPSTREAM" --load .
+            bash scripts/smoke-upstream-container.sh "$image" "$UPSTREAM" "linux/$architecture"
+          done

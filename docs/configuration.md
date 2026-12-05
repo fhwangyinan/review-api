@@ -18,7 +18,7 @@
 | `SONG_ALIASES_FILE`    | 未配置                                                             | 仅 Node.js / Docker；别名 JSON 文件路径，优先于 JSON 变量                |
 | `PORT`                 | `8383`                                                             | 仅 Node.js / Docker；HTTP 监听端口，绑定 `0.0.0.0`                       |
 
-来源顺序与可用上游见 [多来源配置](sources.md)。云端仅在启用 `netease` 时要求 `WYY_API_BASE_URL`；每个启用来源都必须有对应地址。没有配置顺序时，新增地址不会自动改变原有行为。
+程序默认保持单来源；新版 Docker/NAS 模板显式启用三个来源。来源顺序与可用上游见 [多来源配置](sources.md)。云端仅在启用 `netease` 时要求 `WYY_API_BASE_URL`；每个启用来源都必须有对应地址。没有配置顺序时，新增地址不会自动改变原有行为。
 
 `WYY_API_BASE_URL` 会去掉两端空白。Node.js 与模块调用未配置时使用本地 api-enhanced 默认地址；Workers / Vercel 未配置时返回 HTTP 500 和明确的缺少上游配置提示。不要填本服务自己的地址或具体的 `/search` 路径。api-enhanced 需要支持歌曲/艺人/专辑搜索、详情、目录和评论等接口；普通的 JSON 评论数组或 HTML 页面不能代替 api-enhanced。
 

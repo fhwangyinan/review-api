@@ -5,103 +5,208 @@ import { access } from "node:fs/promises";
 import { once } from "node:events";
 
 assert.equal("ＡＢＣ".normalize("NFKC"), "ABC");
-
+let selected = "netease";
+const calls = [];
+const song = {
+  id: 8,
+  name: "測試曲目",
+  ar: [{ id: 12, name: "测试艺人" }],
+  dt: 200400,
+};
 const upstream = createServer((request, response) => {
-  response.setHeader("Content-Type", "application/json");
-  response.end(
-    JSON.stringify(
-      request.url.startsWith("/search")
-        ? {
-            code: 200,
-            result: {
-              songs: [
-                {
-                  id: 8,
-                  name: "測試曲目",
-                  ar: [{ id: 12, name: "测试艺人" }],
-                  dt: 200400,
-                },
-              ],
+  const url = new URL(request.url, "http://fixture.test");
+  calls.push(url.pathname);
+  let body;
+  if (url.pathname.startsWith("/qq/")) {
+    body = url.pathname.endsWith("/search")
+      ? {
+          code: 200,
+          items:
+            selected === "qq"
+              ? [
+                  {
+                    id: 8,
+                    title: song.name,
+                    interval: 200.4,
+                    singer: [{ id: 12, name: "测试艺人" }],
+                  },
+                ]
+              : [],
+        }
+      : {
+          code: 200,
+          comments: [
+            {
+              id: `qq-${url.searchParams.get("offset")}`,
+              content: "[微笑]",
+              nick: "Listener",
+              time: 1700000000,
             },
-          }
-        : {
-            code: 200,
-            data: {
-              comments: [
-                {
-                  commentId: 42,
-                  content: "[大笑][微笑][YYDS]",
-                  time: 1700000000000,
-                },
-              ],
-              totalCount: 25,
-              hasMore: true,
-            },
+          ],
+          total: 25,
+          more: true,
+          nextCursor: "seq-" + (Number(url.searchParams.get("offset")) + 20),
+        };
+  } else if (url.pathname.startsWith("/kugou/")) {
+    body = url.pathname.endsWith("/search")
+      ? {
+          status: 1,
+          data: {
+            lists: [
+              {
+                MixSongID: "8",
+                SongName: song.name,
+                Duration: 200.4,
+                Singers: [{ id: 12, name: "测试艺人" }],
+              },
+            ],
           },
-    ),
-  );
+        }
+      : {
+          status: 1,
+          count: 25,
+          current_page: Number(url.searchParams.get("page")),
+          maxPage: 2,
+          list: [
+            {
+              id: Number(url.searchParams.get("page")),
+              content: "[微笑]",
+              user_name: "Listener",
+              addtime: "2026-01-01 09:00:00",
+              like: { count: 5 },
+            },
+          ],
+        };
+  } else if (["/search", "/cloudsearch"].includes(url.pathname)) {
+    body = {
+      code: 200,
+      result: {
+        songs: selected === "netease" ? [song] : [],
+        artists: [],
+        albums: [],
+      },
+    };
+  } else {
+    body = {
+      code: 200,
+      data: {
+        comments: [
+          { commentId: 42, content: "[大笑][微笑][YYDS]", time: 1700000000000 },
+        ],
+        totalCount: 25,
+        hasMore: true,
+      },
+    };
+  }
+  response.setHeader("Content-Type", "application/json");
+  response.end(JSON.stringify(body));
 });
 upstream.listen(0, "127.0.0.1");
 await once(upstream, "listening");
-let entry = "/app/server.mjs";
+const base = `http://127.0.0.1:${upstream.address().port}`;
+let entry = process.env.REVIEW_CONTAINER_TEST_ENTRY ?? "/app/server.mjs";
 try {
   await access(entry);
 } catch {
   entry = "/app/dist/node.js";
 }
-const child = spawn(process.execPath, [entry], {
-  env: {
-    ...process.env,
-    PORT: "0",
-    WYY_API_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
-    API_USERNAME: "",
-    API_PASSWORD: "",
-    SONG_ALIASES_JSON: "",
-    SONG_ALIASES_FILE: "",
-    REVIEW_API_MAP_EMOJI: "true",
-  },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-let stderr = "";
-child.stderr.on("data", (chunk) => (stderr += String(chunk)));
 try {
-  const port = await new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("Startup timeout: " + stderr)),
-      15000,
-    );
-    child.stdout.on("data", (chunk) => {
-      const match = /Server listening on port (\d+)/.exec(String(chunk));
-      if (match) {
-        clearTimeout(timer);
-        resolve(Number(match[1]));
+  for (const source of ["legacy-single", "netease", "qq", "kugou"]) {
+    selected = source === "legacy-single" ? "netease" : source;
+    calls.length = 0;
+    const child = spawn(process.execPath, [entry], {
+      env: {
+        ...process.env,
+        PORT: "0",
+        WYY_API_BASE_URL: base,
+        QQ_API_BASE_URL: base + "/qq",
+        KUGOU_API_BASE_URL: base + "/kugou",
+        API_USERNAME: "",
+        API_PASSWORD: "",
+        SONG_ALIASES_JSON: "",
+        SONG_ALIASES_FILE: "",
+        REVIEW_API_MAP_EMOJI: "true",
+        ...(source === "legacy-single"
+          ? {}
+          : { REVIEW_API_SOURCE_ORDER: "netease,qq,kugou" }),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    try {
+      const port = await new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("Startup timeout: " + stderr)),
+          15000,
+        );
+        child.stdout.on("data", (chunk) => {
+          const match = /Server listening on port (\d+)/.exec(String(chunk));
+          if (match) {
+            clearTimeout(timer);
+            resolve(Number(match[1]));
+          }
+        });
+        child.once("exit", (code) => {
+          clearTimeout(timer);
+          reject(new Error("Server exited " + code + ": " + stderr));
+        });
+      });
+      const params = new URLSearchParams({
+        title: "测试曲目",
+        artist: "测试艺人",
+        duration: "200",
+      });
+      const call = async () => {
+        const r = await fetch(`http://127.0.0.1:${port}/comments?${params}`);
+        assert.equal(r.status, 200);
+        return r.json();
+      };
+      const first = await call();
+      assert.equal(
+        first.comments[0].content,
+        selected === "netease" ? "😆🙂🏆" : "🙂",
+      );
+      assert.equal(first.total, 25);
+      assert.match(
+        first.nextCursor,
+        source === "legacy-single" ? /^v1\./ : /^ms1\./,
+      );
+      if (source !== "legacy-single") assert.equal(first.source, source);
+      if (selected === "netease")
+        assert.ok(
+          calls.every(
+            (path) => !path.startsWith("/qq/") && !path.startsWith("/kugou/"),
+          ),
+        );
+      if (selected === "qq")
+        assert.ok(calls.every((path) => !path.startsWith("/kugou/")));
+      const count = calls.length;
+      params.set("page", "2");
+      params.set("cursor", first.nextCursor);
+      const second = await call();
+      assert.equal(second.total, 25);
+      if (source !== "legacy-single") assert.equal(second.source, source);
+      if (["qq", "kugou"].includes(source)) {
+        assert.notEqual(
+          first.comments[0].commentId,
+          second.comments[0].commentId,
+        );
+        assert.ok(
+          calls
+            .slice(count)
+            .every((path) =>
+              path.startsWith(source === "qq" ? "/qq/" : "/kugou/"),
+            ),
+        );
       }
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error("Server exited " + code + ": " + stderr));
-    });
-  });
-  const params = new URLSearchParams({
-    title: "测试曲目",
-    artist: "测试艺人",
-    duration: "200",
-  });
-  const first = await fetch(`http://127.0.0.1:${port}/comments?${params}`);
-  assert.equal(first.status, 200);
-  const body = await first.json();
-  assert.equal(body.comments[0].content, "😆🙂🏆");
-  assert.equal(body.total, 25);
-  assert.match(body.nextCursor, /^v1\./);
-  params.set("page", "2");
-  params.set("cursor", body.nextCursor);
-  const next = await fetch(`http://127.0.0.1:${port}/comments?${params}`);
-  assert.equal(next.status, 200);
-  assert.equal((await next.json()).total, 25);
+    } finally {
+      child.kill("SIGTERM");
+      if (child.exitCode === null && child.signalCode === null)
+        await once(child, "exit");
+    }
+  }
 } finally {
-  child.kill("SIGTERM");
-  if (child.exitCode === null && child.signalCode === null)
-    await once(child, "exit");
   await new Promise((resolve) => upstream.close(resolve));
 }
 
@@ -121,5 +226,5 @@ for (let attempt = 0; attempt < 3; attempt++) {
 }
 if (tlsError) throw tlsError;
 console.log(
-  "Runtime passed: Unicode, api-enhanced matching, emoji, signed pagination, DNS and HTTPS certificates",
+  "Runtime passed: Unicode, single source, prioritized fallback, source-isolated pagination, emoji, DNS and HTTPS certificates",
 );

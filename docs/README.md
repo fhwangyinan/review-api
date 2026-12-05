@@ -30,7 +30,7 @@
 
 | 文件                                                    | 使用方式                                  |
 | ------------------------------------------------------- | ----------------------------------------- |
-| [compose.yaml](../compose.yaml)                         | 默认双服务部署，支持同目录 `.env`         |
+| [compose.yaml](../compose.yaml)                         | 默认四服务部署，支持同目录 `.env`         |
 | [compose.nas.yaml](../examples/compose.nas.yaml)        | NAS 图形编辑器用的显式配置，不依赖 `.env` |
 | [Compose 环境变量](../examples/compose.env.example)     | 复制为部署目录的 `.env`                   |
 | [Node.js 环境变量](../examples/node.env.example)        | 配合 `node --env-file` 使用               |

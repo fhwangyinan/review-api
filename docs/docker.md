@@ -29,7 +29,7 @@ curl -fL https://raw.githubusercontent.com/fhwangyinan/review-api/main/compose.y
 docker compose config --quiet
 docker compose up -d
 docker compose ps
-docker compose logs --tail=100 review-api api-enhanced
+docker compose logs --tail=100 review-api api-enhanced qq-api kugou-api
 ```
 
 `config --quiet` 检查编排和变量替换，`up -d` 拉取镜像并后台运行。项目包含：
@@ -37,7 +37,9 @@ docker compose logs --tail=100 review-api api-enhanced
 | 服务           | 作用                     | 访问范围                               |
 | -------------- | ------------------------ | -------------------------------------- |
 | `review-api`   | 评论匹配、分页和格式输出 | 宿主机 `8383` 端口                     |
-| `api-enhanced` | 配套上游 API             | 仅项目内部，`http://api-enhanced:3000` |
+| `api-enhanced` | 默认来源上游 API | 仅项目内部，`http://api-enhanced:3000` |
+| `qq-api` | QQ 只读上游 | 仅项目内部，`http://qq-api:3000` |
+| `kugou-api` | 酷狗只读上游 | 仅项目内部，`http://kugou-api:3000` |
 
 Compose 自动建立内部网络；默认不需要额外开放上游端口，也不需要媒体目录、数据库或可写数据卷。`depends_on` 只控制启动顺序，上游刚启动时的短暂失败可稍后重试。
 
@@ -58,6 +60,7 @@ REVIEW_API_PORT=8383
 REVIEW_API_USERNAME=
 REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
+REVIEW_API_SOURCE_ORDER=netease,qq,kugou
 ```
 
 | 设置                         | 效果                                      |
@@ -69,7 +72,21 @@ REVIEW_API_MAP_EMOJI=true
 
 `.env` 中的 `REVIEW_API_USERNAME` 会通过 YAML 转为容器里的 `API_USERNAME`，其他字段同理；不要混淆 Compose 输入名与进程环境名。修改后执行 `docker compose up -d`，仅 `restart` 不会更新已有容器的环境变量。
 
-默认双服务部署的令牌计算使用 `http://api-enhanced:3000` 作为上游标识，不使用对外域名。令牌计算和请求方式见 [鉴权说明](api.md#鉴权)。NAS 不方便安装 Node.js 时，见 [在容器内计算令牌](nas/README.md#鉴权)。
+默认模板的令牌计算使用 `http://api-enhanced:3000` 作为上游标识，不使用对外域名。令牌计算和请求方式见 [鉴权说明](api.md#鉴权)。NAS 不方便安装 Node.js 时，见 [在容器内计算令牌](nas/README.md#鉴权)。
+
+## 来源顺序与旧版升级
+
+从 v1.5.0 起，默认 Compose 启动四个独立服务，按 `netease,qq,kugou` 逐级查询；有评论就停止，分页固定来源。设置 `.env` 中的 `REVIEW_API_SOURCE_ORDER=qq,netease,kugou` 可调整优先级。匹配能力、排序限制和缓存见 [多来源说明](sources.md)。
+
+升级旧的双服务项目时，保存现有端口、鉴权和别名配置，将新版 `compose.yaml` 的两个新增上游服务、`depends_on` 条目与三个新增环境变量合并进原文件，再拉取并重建：
+
+```bash
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+```
+
+仅拉取镜像不会自动为旧 YAML 增加来源。想保留单来源时，将顺序设为 `netease`；要节省资源，再从 YAML 删除不需要的上游服务和对应 `depends_on`。
 
 ## 使用已有上游
 
@@ -80,6 +97,14 @@ docker run -d --name review-api --restart unless-stopped \
   -p 8383:8383 \
   -e WYY_API_BASE_URL=https://api.example.com \
   ghcr.io/fhwangyinan/review-api:latest
+```
+
+要复用三个已有上游，在上述 `docker run` 命令的镜像名之前加入：
+
+```text
+-e REVIEW_API_SOURCE_ORDER=netease,qq,kugou
+-e QQ_API_BASE_URL=https://qq-api.example.com
+-e KUGOU_API_BASE_URL=https://kugou-api.example.com
 ```
 
 将示例域名替换为上游的实际根地址。同一 Docker 网络中也可使用现有上游的服务名与容器端口；先确保评论容器已加入该网络。容器里的 `localhost` 指向自身，不能用它连接另一个容器。
@@ -118,7 +143,7 @@ docker compose pull review-api
 docker compose up -d --no-deps review-api
 ```
 
-更新两个服务：
+更新整个四服务项目：
 
 ```bash
 docker compose pull
@@ -127,13 +152,13 @@ docker compose up -d
 
 `latest` 随正式版本发布更新；`pull_policy: always` 在启动命令执行时检查，不会定时替换运行中的容器。
 
-固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.4.2`，再拉取与重建。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
+固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.0`，再拉取与重建。本项目的 `review-api`、`review-api-qq`、`review-api-kugou` 镜像使用相同的发布标签，建议一起固定；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
 
 停止但保留容器用 `docker compose stop`；恢复用 `docker compose start`。移除项目容器与网络用 `docker compose down`，配置文件仍需自行保留。后续应继续在同一目录与项目名下部署。
 
 ## 镜像体积与本地构建
 
-压缩下载大小、解压后的镜像大小、所有服务与构建缓存的磁盘占用是不同口径。评论镜像采用单文件应用包和精简的 Alpine / Node.js 运行环境，压缩层约 `54 MB`，实际大小随架构和基础镜像更新变化；这不包含另一个上游镜像。
+压缩下载大小、解压后的镜像大小、所有服务与构建缓存的磁盘占用是不同口径。主评论镜像采用单文件应用包和精简的 Alpine / Node.js 运行环境。QQ、酷狗的 SDK 分别放在两个独立上游镜像中，主镜像不包含这些依赖。四个服务的合计占用需分别计算，实际大小随架构和基础镜像更新变化。
 
 运行镜像保留必要系统库、证书和名称转换数据，不包含 npm、Yarn、编译器、测试或源码映射。CI 的 **Validate TypeScript, Workers and Vercel** 摘要会记录两种架构的压缩层总大小。
 
@@ -146,6 +171,15 @@ docker run --rm -p 8383:8383 \
   music-review-api:local
 ```
 
+需要构建新增上游时，同样在仓库根目录执行：
+
+```bash
+docker build --pull -f upstreams/Dockerfile --build-arg UPSTREAM=qq -t music-review-qq:local .
+docker build --pull -f upstreams/Dockerfile --build-arg UPSTREAM=kugou -t music-review-kugou:local .
+```
+
+两个上游镜像在容器内监听 `3000`，只开放匿名搜索和评论读取，保留内存缓存、请求合并及有限并发；不提供账户和写入接口。已有发布镜像时无需本地构建。
+
 上游地址必须从容器内可访问。自行构建不会更新远程 `latest`。检查本机占用：
 
 ```bash
@@ -156,6 +190,6 @@ docker system df
 
 ## 域名和反向代理
 
-同一容器网络的反向代理可使用 `http://review-api:8383`，宿主机上的代理使用已映射端口。保留路径、查询参数和 `Authorization` 请求头，超时设置需覆盖评论服务的十秒查询预算及传输时间。
+同一容器网络的反向代理可使用 `http://review-api:8383`，宿主机上的代理使用已映射端口。保留路径、查询参数和 `Authorization` 请求头，多来源模式最坏情况下可接近三十秒，代理和客户端超时需覆盖这一预算及传输时间。
 
 只有一个提供 JSON 的 HTTP 接口，无需配置静态网页目录。局域网能访问后，再检查域名、代理和外部网络。浏览器跨域接入的请求头要求见 [接口文档](api.md#鉴权)，常见问题见 [排错指南](troubleshooting.md)。

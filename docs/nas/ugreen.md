@@ -20,7 +20,7 @@
 
 ## 2. 检查状态和访问
 
-在项目或容器页面确认 `review-api` 与 `api-enhanced` 两个服务运行。查看评论容器日志，确认出现 `Server listening on port 8383`。
+在项目或容器页面确认 `review-api`、`api-enhanced`、`qq-api` 和 `kugou-api` 四个服务运行。查看评论容器日志，确认出现 `Server listening on port 8383`。
 
 从局域网电脑访问：
 
@@ -49,3 +49,7 @@ docker compose -f docker-compose.yml up -d
 - **访问不到端口**：确认 NAS IP、项目状态及端口映射；占用时把 `"8383:8383"` 改为 `"18383:8383"` 后重新部署。
 - **配置重建后丢失**：编辑原项目的 Compose 文件，保留项目目录，不要只修改临时容器参数。
 - **只有一个容器运行**：查看失败服务的日志，确认两个镜像都下载成功；连接排错见 [通用指南](../troubleshooting.md)。
+
+## 多来源配置
+
+使用新版 NAS 模板会创建评论服务和三个独立上游。来源顺序在评论服务的 `REVIEW_API_SOURCE_ORDER` 中调整；旧项目需把新增服务与变量合并到原项目后重新部署，详见 [NAS 多来源与升级](README.md#来源优先级与旧版升级)。

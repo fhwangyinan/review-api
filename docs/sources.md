@@ -17,9 +17,9 @@ KUGOU_API_BASE_URL=https://kugou-api.example.com
 
 名称为固定的小写标识，顺序从左到右。例如 `qq,netease,kugou` 优先查 QQ；`qq,kugou` 只查这两个来源。忽略大小写与两端空白，不允许空列表、未知名称或重复来源。启用的每个来源必须配置对应地址。
 
-不配置 `REVIEW_API_SOURCE_ORDER` 时，保持旧版单来源行为。仅填写新增上游地址不会自动启用。环境变量变更后，Docker 重建容器、Node.js 重启进程、Vercel/Workers 重新部署。
+程序未配置 `REVIEW_API_SOURCE_ORDER` 时，保持旧版单来源行为；新版 Docker/NAS 模板会显式填写三个来源的顺序。仅填写新增上游地址不会自动启用。环境变量变更后，Docker 重建容器、Node.js 重启进程、Vercel/Workers 重新部署。
 
-Docker 用户可以在现有 `review-api.environment` 中加入以上三项新增配置，三个上游仍为独立 HTTP 服务。不要把上游地址指向评论服务自身；地址必须是根地址，不包含 `/comments` 等路径。
+v1.5.0 起，[默认 Docker Compose](../compose.yaml) 和 [NAS 模板](../examples/compose.nas.yaml) 已包含四个服务及以上环境变量，默认按三个来源逐级查询。现有双服务项目需按 [升级说明](docker.md#来源顺序与旧版升级) 合并新增服务与变量；也可连接已部署的外部上游。不要把上游地址指向评论服务自身；地址必须是根地址，不包含 `/comments` 等路径。
 
 ## 查询和翻页
 
@@ -39,6 +39,16 @@ Docker 用户可以在现有 `review-api.environment` 中加入以上三项新�
 | `kugou` | 歌曲搜索、名称与时长校验 | 支持，由上游决定热度/推荐顺序 | 暂不支持，查询 `latest` 时跳过 | 上游页码封装进签名游标 |
 
 QQ 每页最多 50 条，酷狗最多 100 条，实际返回可以少于请求数量。新增来源暂未接入目录补查；默认来源的自定义数字 ID 别名不会套用于另一个平台。未知表情标签原样保留，已有表情映射对所有来源统一生效。
+
+## Docker 镜像
+
+| 服务 | 发布镜像 | 容器端口 |
+| --- | --- | --- |
+| 评论服务 | `ghcr.io/fhwangyinan/review-api:latest` | 8383 |
+| QQ 只读上游 | `ghcr.io/fhwangyinan/review-api-qq:latest` | 3000 |
+| 酷狗只读上游 | `ghcr.io/fhwangyinan/review-api-kugou:latest` | 3000 |
+
+三个镜像均提供 `linux/amd64`、`linux/arm64` 与相同的发布版本标签。已有 api-enhanced 可复用。两个新增上游只提供本项目需要的公开只读接口，不是第三方完整上游项目的通用替代品。[Docker 教程](docker.md) 包含直接启动、外部上游、升级和本地构建方法。
 
 ## 在 Vercel 部署两个新增上游
 

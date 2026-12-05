@@ -1,4 +1,4 @@
-name: Publish container image
+name: Publish container images
 
 on:
   push:
@@ -10,67 +10,87 @@ permissions:
   packages: write
 
 jobs:
-  docker:
+  validate:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Validate release
+        run: |
+          npm ci
+          npm run validate
+          npm ci --prefix upstreams/qq --omit=dev --ignore-scripts --legacy-peer-deps
+          npm ci --prefix upstreams/kugou --omit=dev --ignore-scripts --legacy-peer-deps
+          npm run test:upstreams
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
 
+  docker:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - source: main
+            suffix: ''
+            dockerfile: Dockerfile
+            buildargs: ''
+          - source: qq
+            suffix: '-qq'
+            dockerfile: upstreams/Dockerfile
+            buildargs: UPSTREAM=qq
+          - source: kugou
+            suffix: '-kugou'
+            dockerfile: upstreams/Dockerfile
+            buildargs: UPSTREAM=kugou
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
-
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-          cache: npm
-
-      - name: Validate release
-        run: |
-          npm ci
-          npm run check
-          npm test
-
       - name: Read image version
         id: version
         run: |
           version=$(node -p 'require("./package.json").version')
-          test -n "$version"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            test "$GITHUB_REF_NAME" = "v$version"
-          fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
-
       - uses: docker/metadata-action@v6
         id: meta
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
           tags: |
             type=raw,value=${{ steps.version.outputs.value }}
             type=raw,value=latest
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-
       - uses: docker/build-push-action@v7
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.buildargs }}
           platforms: linux/amd64,linux/arm64
           push: true
           pull: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Verify published architectures
+          cache-from: type=gha,scope=review-${{ matrix.source }}
+          cache-to: type=gha,mode=max,scope=review-${{ matrix.source }}
+      - name: Verify published architectures and runtime
         env:
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          UPSTREAM: ${{ matrix.source }}
         run: |
           for image in $IMAGE_TAGS; do
             docker buildx imagetools inspect "$image" --raw |
@@ -78,5 +98,9 @@ jobs:
           done
           image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':latest$')
           for architecture in amd64 arm64; do
-            bash scripts/smoke-container.sh "$image" "linux/$architecture"
+            if [ "$UPSTREAM" = main ]; then
+              bash scripts/smoke-container.sh "$image" "linux/$architecture"
+            else
+              bash scripts/smoke-upstream-container.sh "$image" "$UPSTREAM" "linux/$architecture"
+            fi
           done

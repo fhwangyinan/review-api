@@ -97,3 +97,5 @@ original licenses and attribution:
   https://github.com/MakcRe/KuGouMusicApi
 
 These optional services are not bundled into the main npm package or container.
+They are distributed in separate upstream container images with their pinned
+dependency distributions and original license files.

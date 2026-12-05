@@ -24,7 +24,7 @@
 
 ## 3. 查看运行结果
 
-在项目详情或容器列表中检查 `review-api` 与 `api-enhanced` 两个容器。名称可能带项目名前缀，服务名以 YAML 为准。
+在项目详情或容器列表中检查 `review-api`、`api-enhanced`、`qq-api` 和 `kugou-api` 四个容器。名称可能带项目名前缀，服务名以 YAML 为准。
 
 打开评论容器的日志，确认出现 `Server listening on port 8383`。从电脑访问：
 
@@ -56,3 +56,7 @@ docker compose -f docker-compose.yml up -d
 - **自定义别名文件读取失败**：容器运行用户为 UID 1000，挂载文件需允许读取；默认部署不需要挂载目录或修改权限。
 
 更多问题见 [通用排错](../troubleshooting.md)。
+
+## 多来源配置
+
+使用新版 NAS 模板会创建评论服务和三个独立上游。来源顺序在评论服务的 `REVIEW_API_SOURCE_ORDER` 中调整；旧项目需把新增服务与变量合并到原项目后重新部署，详见 [NAS 多来源与升级](README.md#来源优先级与旧版升级)。

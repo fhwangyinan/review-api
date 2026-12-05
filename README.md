@@ -16,16 +16,31 @@ services:
     restart: unless-stopped
     depends_on:
       - api-enhanced
+      - qq-api
+      - kugou-api
     ports:
       - "${REVIEW_API_PORT:-8383}:8383"
     environment:
       WYY_API_BASE_URL: http://api-enhanced:3000
+      REVIEW_API_SOURCE_ORDER: "${REVIEW_API_SOURCE_ORDER:-netease,qq,kugou}"
+      QQ_API_BASE_URL: http://qq-api:3000
+      KUGOU_API_BASE_URL: http://kugou-api:3000
       API_USERNAME: "${REVIEW_API_USERNAME:-}"
       API_PASSWORD: "${REVIEW_API_PASSWORD:-}"
       REVIEW_API_MAP_EMOJI: "${REVIEW_API_MAP_EMOJI:-true}"
 
   api-enhanced:
     image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest
+    pull_policy: always
+    restart: unless-stopped
+
+  qq-api:
+    image: ghcr.io/fhwangyinan/review-api-qq:latest
+    pull_policy: always
+    restart: unless-stopped
+
+  kugou-api:
+    image: ghcr.io/fhwangyinan/review-api-kugou:latest
     pull_policy: always
     restart: unless-stopped
 ```
@@ -37,15 +52,15 @@ docker compose up -d
 docker compose ps
 ```
 
-Compose 同时启动评论服务和配套上游 API，通过内部网络连接，仅对外开放评论接口的 `8383` 端口。服务无需数据库，也不需要挂载音乐目录。
+Compose 同时启动评论服务和三个独立上游 API，通过内部网络连接，仅对外开放评论接口的 `8383` 端口。服务无需数据库，也不需要挂载音乐目录。
 
 ```text
-播放器 → 评论服务 → 上游 API
+播放器 → 评论服务 → 按优先级逐一查询独立上游
 ```
 
-默认只使用 api-enhanced。也可按环境变量指定 `netease,qq,kugou` 的优先级，前一来源没有评论时再查下一来源，每次只显示一个来源，见 [多来源配置与独立上游部署](docs/sources.md)。
+默认 Compose 使用 `netease,qq,kugou` 的优先级，可通过环境变量调整顺序，前一来源没有评论时再查下一来源，每次只显示一个来源，见 [多来源配置与独立上游部署](docs/sources.md)。
 
-当前配套上游使用 api-enhanced；请求协议、登录和会话由上游维护。本项目负责匹配、选源和评论输出。已有上游时可复用，见 [Docker 完整教程](docs/docker.md#使用已有上游)。
+三个上游独立运行；请求协议、登录和会话由上游维护。本项目负责匹配、选源和评论输出。已有上游时可复用，见 [Docker 完整教程](docs/docker.md#使用已有上游)。
 
 ## 验证和接入
 
@@ -71,10 +86,12 @@ REVIEW_API_PORT=8383
 REVIEW_API_USERNAME=
 REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
+REVIEW_API_SOURCE_ORDER=netease,qq,kugou
 ```
 
 - 修改 `REVIEW_API_PORT` 调整宿主机端口，容器内保持 `8383`。
 - 用户名和密码都留空时不启用鉴权；填写后按 [鉴权说明](docs/api.md#鉴权) 生成令牌。
+- 来源顺序从左到右，有评论就停止；例如 `qq,netease,kugou` 优先查询 QQ。
 - 表情映射默认开启，设为 `false` 保留原文字标签。
 
 修改后执行 `docker compose up -d` 让环境变量生效。NAS 图形界面也可直接编辑 YAML，见 [NAS 配置说明](docs/nas/README.md)。完整变量和别名格式见 [配置参考](docs/configuration.md)。

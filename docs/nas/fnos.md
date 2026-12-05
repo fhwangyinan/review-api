@@ -24,7 +24,7 @@
 
 ## 3. 检查容器并访问
 
-在 Compose 项目或容器列表中确认两个服务保持运行。评论容器日志应包含 `Server listening on port 8383`。
+在 Compose 项目或容器列表中确认 `review-api`、`api-enhanced`、`qq-api`、`kugou-api` 四个服务保持运行。评论容器日志应包含 `Server listening on port 8383`。
 
 从同一局域网的电脑打开：
 
@@ -52,4 +52,8 @@ docker compose -f docker-compose.yml up -d
 - **找不到 Compose 页面**：先核对 Docker 应用是否已启动及当前版本是否提供项目编排；系统入口见 [飞牛帮助中心](https://help.fnnas.com/)。
 - **镜像下载失败**：检查 Docker 日志与 NAS 到 `ghcr.io` 的连通性。两个镜像都能下载后才能正常运行。
 - **修改 `.env` 没生效**：本教程使用显式 YAML，直接修改项目里的端口或环境变量，再重新部署。
-- **容器启动了但无评论**：查看两个服务日志；入口可访问并不意味着上游查询已经成功，见 [排错指南](../troubleshooting.md)。
+- **容器启动了但无评论**：查看四个服务日志；入口可访问并不意味着上游查询已经成功，见 [排错指南](../troubleshooting.md)。
+
+## 多来源配置
+
+使用新版 NAS 模板会创建评论服务和三个独立上游。来源顺序在评论服务的 `REVIEW_API_SOURCE_ORDER` 中调整；旧项目需把新增服务与变量合并到原项目后重新部署，详见 [NAS 多来源与升级](README.md#来源优先级与旧版升级)。
