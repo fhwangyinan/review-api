@@ -25,11 +25,11 @@ services:
     restart: unless-stopped
 
   qq-api:
-    image: ghcr.io/fhwangyinan/review-api-qq:latest
+    image: ghcr.io/fhwangyinan/review-api:qq-latest
     pull_policy: always
     restart: unless-stopped
 
   kugou-api:
-    image: ghcr.io/fhwangyinan/review-api-kugou:latest
+    image: ghcr.io/fhwangyinan/review-api:kugou-latest
     pull_policy: always
     restart: unless-stopped

@@ -37,15 +37,15 @@ jobs:
       matrix:
         include:
           - source: main
-            suffix: ''
+            tagprefix: ''
             dockerfile: Dockerfile
             buildargs: ''
           - source: qq
-            suffix: '-qq'
+            tagprefix: 'qq-'
             dockerfile: upstreams/Dockerfile
             buildargs: UPSTREAM=qq
           - source: kugou
-            suffix: '-kugou'
+            tagprefix: 'kugou-'
             dockerfile: upstreams/Dockerfile
             buildargs: UPSTREAM=kugou
     steps:
@@ -70,10 +70,10 @@ jobs:
       - uses: docker/metadata-action@v6
         id: meta
         with:
-          images: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
+          images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=${{ steps.version.outputs.value }}
-            type=raw,value=latest
+            type=raw,value=${{ matrix.tagprefix }}${{ steps.version.outputs.value }}
+            type=raw,value=${{ matrix.tagprefix }}latest
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - uses: docker/build-push-action@v7
         with:
@@ -96,7 +96,15 @@ jobs:
             docker buildx imagetools inspect "$image" --raw |
               jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
           done
-          image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':latest$')
+          image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':.*latest)
+          for architecture in amd64 arm64; do
+            if [ "$UPSTREAM" = main ]; then
+              bash scripts/smoke-container.sh "$image" "linux/$architecture"
+            else
+              bash scripts/smoke-upstream-container.sh "$image" "$UPSTREAM" "linux/$architecture"
+            fi
+          done
+)
           for architecture in amd64 arm64; do
             if [ "$UPSTREAM" = main ]; then
               bash scripts/smoke-container.sh "$image" "linux/$architecture"
