@@ -78,9 +78,9 @@ REVIEW_API_MIN_COMMENTS=100
 
 ## 来源顺序与旧版升级
 
-从 v1.5.0 起，默认 Compose 启动四个独立服务，按 `netease,qq,kugou` 逐级查询；默认总评论数达到 100 就停止；不足时继续查，全部不足时返回数量最多的来源，同数保持优先级，分页固定来源。设置 `REVIEW_API_MIN_COMMENTS=0` 可关闭数量阈值。设置 `.env` 中的 `REVIEW_API_SOURCE_ORDER=qq,netease,kugou` 可调整优先级。普通搜索未命中时默认预取下一来源的轻量查询，设置 `REVIEW_API_PREFETCH=false` 可恢复严格串行。匹配能力、排序限制、额外请求范围和缓存见 [多来源说明](sources.md)。
+从 v1.5.0 起，默认 Compose 启动四个独立服务，按 `netease,qq,kugou` 逐级查询。从 v1.5.3 起默认开启评论数量阈值，总评论数达到 100 就停止；不足时继续查，全部不足时返回数量最多的来源，同数保持优先级，分页固定来源。设置 `REVIEW_API_MIN_COMMENTS=0` 可关闭数量阈值。设置 `.env` 中的 `REVIEW_API_SOURCE_ORDER=qq,netease,kugou` 可调整优先级。普通搜索未命中时默认预取下一来源的轻量查询，设置 `REVIEW_API_PREFETCH=false` 可恢复严格串行。匹配能力、排序限制、额外请求范围和缓存见 [多来源说明](sources.md)。
 
-升级旧的双服务项目时，保存现有端口、鉴权和别名配置，将新版 `compose.yaml` 的两个新增上游服务、`depends_on` 条目与三个新增环境变量合并进原文件，再拉取并重建：
+升级旧的双服务项目时，保存现有端口、鉴权和别名配置，将新版 `compose.yaml` 的两个新增上游服务、`depends_on` 条目与对应环境变量合并进原文件，再拉取并重建：
 
 ```bash
 docker compose config --quiet
@@ -89,6 +89,8 @@ docker compose up -d
 ```
 
 仅拉取镜像不会自动为旧 YAML 增加来源。想保留单来源时，将顺序设为 `netease`；要节省资源，再从 YAML 删除不需要的上游服务和对应 `depends_on`。
+
+升级已有多来源部署时，即使没有填写 `REVIEW_API_MIN_COMMENTS`，v1.5.3 也默认使用 `100`。如果希望保留有评论就停止的选择方式，请在评论服务的 `environment` 中显式添加 `REVIEW_API_MIN_COMMENTS: "0"`，再拉取并重建。只有拉取镜像或重启容器不会把新环境变量写进已有容器；应执行 `docker compose up -d`。默认模板已经包含这个变量，使用 `.env` 时修改同名值即可。
 
 ## 使用已有上游
 
@@ -154,7 +156,7 @@ docker compose up -d
 
 `latest` 随正式版本发布更新；`pull_policy: always` 在启动命令执行时检查，不会定时替换运行中的容器。
 
-固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.2`，再拉取与重建。QQ、酷狗镜像分别固定为 `ghcr.io/fhwangyinan/review-api:qq-1.5.2` 和 `ghcr.io/fhwangyinan/review-api:kugou-1.5.2`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
+固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.3`，再拉取与重建。QQ、酷狗镜像分别固定为 `ghcr.io/fhwangyinan/review-api:qq-1.5.3` 和 `ghcr.io/fhwangyinan/review-api:kugou-1.5.3`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
 
 停止但保留容器用 `docker compose stop`；恢复用 `docker compose start`。移除项目容器与网络用 `docker compose down`，配置文件仍需自行保留。后续应继续在同一目录与项目名下部署。
 

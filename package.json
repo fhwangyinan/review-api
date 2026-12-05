@@ -1,6 +1,6 @@
 {
   "name": "music-review-api",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Multilingual music comment matching for Node.js and Cloudflare Workers",
   "type": "module",
   "license": "MIT",
