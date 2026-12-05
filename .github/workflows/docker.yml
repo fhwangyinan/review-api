@@ -96,15 +96,7 @@ jobs:
             docker buildx imagetools inspect "$image" --raw |
               jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | index("amd64") != null and index("arm64") != null'
           done
-          image=$(printf '%s\n' "$IMAGE_TAGS" | grep ':.*latest)
-          for architecture in amd64 arm64; do
-            if [ "$UPSTREAM" = main ]; then
-              bash scripts/smoke-container.sh "$image" "linux/$architecture"
-            else
-              bash scripts/smoke-upstream-container.sh "$image" "$UPSTREAM" "linux/$architecture"
-            fi
-          done
-)
+          image=$(printf '%s\n' "$IMAGE_TAGS" | grep 'latest$')
           for architecture in amd64 arm64; do
             if [ "$UPSTREAM" = main ]; then
               bash scripts/smoke-container.sh "$image" "linux/$architecture"
