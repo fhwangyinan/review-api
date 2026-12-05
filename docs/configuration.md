@@ -8,6 +8,7 @@
 | ---------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | `WYY_API_BASE_URL`     | Node.js / Docker 为 `http://127.0.0.1:3000`；Workers / Vercel 必填 | Node.js / Docker / Workers / Vercel；外部 api-enhanced 的 HTTP(S) 根地址 |
 | `REVIEW_API_SOURCE_ORDER` | 未配置时保持原来的单来源行为 | 逗号分隔的来源顺序，如 `netease,qq,kugou`，不允许重复或未知名称 |
+| `REVIEW_API_MIN_COMMENTS` | `100`（默认开启） | 多来源第一页达到此总评论数即可返回；不足则继续，全部不足时取已查来源中数量最多的，同数保持优先级；设 `0` 关闭，须为非负整数 |
 | `REVIEW_API_PREFETCH` | 开启 | 多来源第一页在普通搜索未得到可信候选或评论需恢复时，预取下一来源的轻量查询；`false`、`0`、`off`、`no` 关闭 |
 | `QQ_API_BASE_URL` | 未配置 | 启用 `qq` 时必填，QQ 独立上游 HTTP(S) 根地址 |
 | `KUGOU_API_BASE_URL` | 未配置 | 启用 `kugou` 时必填，酷狗独立上游 HTTP(S) 根地址 |

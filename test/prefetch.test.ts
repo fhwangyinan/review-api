@@ -125,6 +125,7 @@ function fixture({
     qqUpstream: "https://qq.test",
     kugouUpstream: "https://kg.test",
     sourceOrder: order,
+    minComments: 0,
     prefetch,
     fetcher,
   });
@@ -406,6 +407,8 @@ test("prefetch failures do not change the selected higher-priority response", as
     }),
     "secret",
     () => {},
+    true,
+    0,
   );
   const result = await (await router.fetch(new Request(base))).json();
   assert.equal(prefetched, true);

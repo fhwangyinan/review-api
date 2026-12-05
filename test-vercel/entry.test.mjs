@@ -10,6 +10,33 @@ const server = createServer((request, response) => {
   const url = new URL(request.url, "http://upstream.test");
   calls.push(url);
   response.setHeader("Content-Type", "application/json");
+  if (url.pathname.startsWith("/qq/")) {
+    response.end(
+      JSON.stringify(
+        url.pathname.endsWith("/search")
+          ? {
+              code: 200,
+              items: [
+                {
+                  id: 8,
+                  title: "Signal",
+                  interval: 200,
+                  singer: [{ id: 12, name: "Artist" }],
+                },
+              ],
+            }
+          : url.pathname.endsWith("/comment/count")
+            ? { code: 200, count: 20000 }
+            : {
+                code: 200,
+                comments: [{ id: "qq-one", content: "QQ" }],
+                total: 20,
+                more: false,
+              },
+      ),
+    );
+    return;
+  }
   response.end(
     JSON.stringify(
       url.pathname === "/search" || url.pathname === "/cloudsearch"
@@ -65,6 +92,9 @@ const keys = [
   "SONG_ALIASES_JSON",
   "REVIEW_API_MAP_EMOJI",
   "CURSOR_SECRET",
+  "REVIEW_API_MIN_COMMENTS",
+  "REVIEW_API_SOURCE_ORDER",
+  "QQ_API_BASE_URL",
 ];
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 let upstream;
@@ -215,5 +245,34 @@ test("Vercel retains missing-parameter, preflight and unknown-route responses", 
     ).status,
     404,
   );
+  assert.equal(calls.length, 0);
+});
+
+test("Vercel uses the default comment threshold and rebuilds its warm handler when the setting changes", async () => {
+  for (const minimum of [undefined, "0", "10"]) {
+    configure({
+      REVIEW_API_SOURCE_ORDER: "netease,qq",
+      QQ_API_BASE_URL: upstream + "/qq",
+      ...(minimum === undefined ? {} : { REVIEW_API_MIN_COMMENTS: minimum }),
+    });
+    const response = await entry.fetch(
+      new Request(
+        "https://test/comments?title=Signal&artist=Artist&duration=200",
+      ),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.source, minimum === undefined ? "qq" : "netease");
+    assert.equal(
+      calls.some((c) => c.pathname === "/qq/comment/count"),
+      minimum === undefined,
+    );
+    assert.equal(response.headers.has("x-review-api-total-comments"), false);
+  }
+  configure({ REVIEW_API_MIN_COMMENTS: "-1" });
+  const invalid = await entry.fetch(
+    new Request("https://test/comments?title=Signal"),
+  );
+  assert.equal(invalid.status, 500);
   assert.equal(calls.length, 0);
 });

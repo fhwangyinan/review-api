@@ -75,6 +75,22 @@ export class ProviderTransport implements Transport {
       signal,
     );
   }
+  /** A separate total is needed because hot-list totals can describe only the hot pool. */
+  async commentCount(id: number, signal: AbortSignal): Promise<number | null> {
+    if (this.source !== "qq") return null;
+    try {
+      const response = await this.request(
+        "/comment/count",
+        { id: String(id) },
+        signal,
+      );
+      return response.code === 200 && response.body?.code === 200
+        ? response.body.count
+        : null;
+    } catch {
+      return null;
+    }
+  }
   private async read(
     path: string,
     params: Record<string, string>,
@@ -212,6 +228,25 @@ export class ProviderTransport implements Transport {
           .map((id) => cached(this.tracks, Number(id)))
           .filter(Boolean),
       });
+    if (path === "/comment/count" && this.source === "qq") {
+      const { response, body } = await this.read(
+        path,
+        { id: params.id },
+        signal,
+      );
+      if (
+        !response.ok ||
+        !isMap(body) ||
+        body.code !== 200 ||
+        !Number.isSafeInteger(body.count) ||
+        body.count < 0
+      )
+        return Response.json(
+          { error: "Invalid upstream comment count" },
+          { status: response.ok ? 502 : response.status },
+        );
+      return json({ code: 200, count: body.count }, response.headers);
+    }
     // These optional catalog capabilities are not provided by this adapter. Do not issue unsupported requests.
     if (!["/comment/new", "/comment/music"].includes(path))
       return json({ code: 200, hotSongs: [], songs: [], hotAlbums: [] });

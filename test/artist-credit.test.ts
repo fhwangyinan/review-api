@@ -152,6 +152,8 @@ test("full multi-source lookup reaches QQ comments for the original collaboratio
     calls.push(url);
     assert.equal(url.hostname, "qq.test");
     if (url.pathname === "/search") return Response.json(fixture.qq);
+    if (url.pathname === "/comment/count")
+      return Response.json({ code: 200, count: 20292 });
     assert.equal(url.pathname, "/comment/hot");
     assert.equal(url.searchParams.get("id"), String(fixture.expectedId));
     return Response.json({

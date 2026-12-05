@@ -24,6 +24,7 @@ services:
       WYY_API_BASE_URL: http://api-enhanced:3000
       REVIEW_API_SOURCE_ORDER: "${REVIEW_API_SOURCE_ORDER:-netease,qq,kugou}"
       REVIEW_API_PREFETCH: "${REVIEW_API_PREFETCH:-true}"
+      REVIEW_API_MIN_COMMENTS: "${REVIEW_API_MIN_COMMENTS:-100}"
       QQ_API_BASE_URL: http://qq-api:3000
       KUGOU_API_BASE_URL: http://kugou-api:3000
       API_USERNAME: "${REVIEW_API_USERNAME:-}"
@@ -89,12 +90,14 @@ REVIEW_API_PASSWORD=
 REVIEW_API_MAP_EMOJI=true
 REVIEW_API_SOURCE_ORDER=netease,qq,kugou
 REVIEW_API_PREFETCH=true
+REVIEW_API_MIN_COMMENTS=100
 ```
 
 - 修改 `REVIEW_API_PORT` 调整宿主机端口，容器内保持 `8383`。
 - 用户名和密码都留空时不启用鉴权；填写后按 [鉴权说明](docs/api.md#鉴权) 生成令牌。
+- 默认评论数量阈值为 `100`：不足时继续查后续来源，全部不足则显示数量最多的来源；同数保持优先级。设置 `REVIEW_API_MIN_COMMENTS=0` 可恢复有评论就停止。
 - 普通搜索没有可信候选时，默认提前预取下一来源的轻量查询；需要严格串行可设 `REVIEW_API_PREFETCH=false`。
-- 来源顺序从左到右，有评论就停止；例如 `qq,netease,kugou` 优先查询 QQ。
+- 来源顺序从左到右，达到阈值就停止；例如 `qq,netease,kugou` 优先查询 QQ。
 - 表情映射默认开启，设为 `false` 保留原文字标签。
 
 修改后执行 `docker compose up -d` 让环境变量生效。NAS 图形界面也可直接编辑 YAML，见 [NAS 配置说明](docs/nas/README.md)。完整变量和别名格式见 [配置参考](docs/configuration.md)。

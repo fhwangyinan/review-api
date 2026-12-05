@@ -209,3 +209,100 @@ test(
     }
   },
 );
+
+test(
+  "workerd applies the default count threshold and allows explicit zero to preserve priority",
+  { timeout: 20000 },
+  async () => {
+    for (const minimum of [undefined, "0"]) {
+      const calls: string[] = [];
+      const mf = new Miniflare(
+        convertV4MiniflareOptions({
+          modules: true,
+          scriptPath: ".worker-build/worker.js",
+          compatibilityDate: "2026-12-03",
+          bindings: {
+            WYY_API_BASE_URL: "https://ne.test",
+            QQ_API_BASE_URL: "https://qq.test",
+            REVIEW_API_SOURCE_ORDER: "netease,qq",
+            ...(minimum === undefined
+              ? {}
+              : { REVIEW_API_MIN_COMMENTS: minimum }),
+          },
+          outboundService: async (request) => {
+            const url = new URL(request.url);
+            calls.push(url.hostname + url.pathname);
+            let body;
+            if (url.hostname === "qq.test") {
+              body =
+                url.pathname === "/search"
+                  ? {
+                      code: 200,
+                      items: [
+                        {
+                          id: 8,
+                          title: "Signal",
+                          interval: 200,
+                          singer: [{ id: 12, name: "Artist" }],
+                        },
+                      ],
+                    }
+                  : url.pathname === "/comment/count"
+                    ? { code: 200, count: 20000 }
+                    : {
+                        code: 200,
+                        comments: [{ id: "qq-one", content: "QQ" }],
+                        total: 20,
+                        more: false,
+                      };
+            } else
+              body =
+                url.pathname === "/search"
+                  ? {
+                      code: 200,
+                      result: {
+                        songs: [
+                          {
+                            id: 8,
+                            name: "Signal",
+                            ar: [{ id: 12, name: "Artist" }],
+                            dt: 200000,
+                          },
+                        ],
+                      },
+                    }
+                  : {
+                      code: 200,
+                      data: {
+                        comments: [{ commentId: "ne-one", content: "NE" }],
+                        totalCount: 50,
+                        hasMore: false,
+                      },
+                    };
+            return new MfResponse(JSON.stringify(body), {
+              headers: { "Content-Type": "application/json" },
+            });
+          },
+        }),
+      );
+      try {
+        const response = await mf.dispatchFetch(
+          "https://test/comments?title=Signal&artist=Artist&duration=200",
+        );
+        assert.equal(response.status, 200);
+        const body = (await response.json()) as any;
+        assert.equal(body.source, minimum === "0" ? "netease" : "qq");
+        assert.equal(
+          calls.some((path) => path === "qq.test/comment/count"),
+          minimum !== "0",
+        );
+        assert.equal(
+          response.headers.has("x-review-api-total-comments"),
+          false,
+        );
+      } finally {
+        await mf.dispose();
+      }
+    }
+  },
+);

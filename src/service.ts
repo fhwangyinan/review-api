@@ -26,6 +26,8 @@ export interface ReviewApiOptions {
   log?: (message: string) => void;
   sourceOrder?: CommentSource[];
   prefetch?: boolean;
+  /** Minimum total before accepting a source immediately; 0 restores first-nonempty selection. */
+  minComments?: number;
   qqUpstream?: string;
   kugouUpstream?: string;
   /** Provider continuation tokens are opaque, unlike the original timestamp cursor. */
@@ -71,6 +73,9 @@ export class ReviewApi {
   private readonly router?: SourceRouter;
   private readonly opaqueCursor: boolean;
   constructor(options: ReviewApiOptions = {}) {
+    const minComments = options.minComments ?? 100;
+    if (!Number.isSafeInteger(minComments) || minComments < 0)
+      throw new TypeError("Invalid REVIEW_API_MIN_COMMENTS");
     this.upstream = options.upstream ?? "http://127.0.0.1:3000";
     this.username = options.username ?? "";
     this.password = options.password ?? "";
@@ -134,7 +139,12 @@ export class ReviewApi {
           });
           return {
             endpoint,
-            fetch: (request, onRecovery) => child.fetch(request, onRecovery),
+            fetch: (request, onRecovery) =>
+              child.fetch(
+                request,
+                onRecovery,
+                options.sourceOrder!.length > 1 ? minComments : 0,
+              ),
             prefetch: (request, signal) => child.prefetch(request, signal),
           };
         },
@@ -142,10 +152,15 @@ export class ReviewApi {
           JSON.stringify([this.username, this.password, endpoints]),
         this.log,
         options.prefetch ?? true,
+        minComments,
       );
     }
   }
-  async fetch(request: Request, onRecovery?: () => void): Promise<Response> {
+  async fetch(
+    request: Request,
+    onRecovery?: () => void,
+    countThreshold = 0,
+  ): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS")
       return new Response("", { headers: jsonHeaders });
@@ -159,7 +174,8 @@ export class ReviewApi {
       if (authError) return jsonResponse(403, { error: authError });
       return this.router.fetch(request);
     }
-    if (url.pathname === "/comments") return this.comments(request, onRecovery);
+    if (url.pathname === "/comments")
+      return this.comments(request, onRecovery, countThreshold);
     if (url.pathname === "/") {
       try {
         return await this.legacy(request);
@@ -325,7 +341,11 @@ export class ReviewApi {
       ]),
     );
   }
-  async comments(request: Request, onRecovery?: () => void): Promise<Response> {
+  async comments(
+    request: Request,
+    onRecovery?: () => void,
+    countThreshold = 0,
+  ): Promise<Response> {
     const params = new URL(request.url).searchParams,
       authError = this.authorizationError(request, true);
     if (authError) return jsonResponse(403, { error: authError });
@@ -457,7 +477,7 @@ export class ReviewApi {
         comments.length > 0 &&
         data.hasMore === true &&
         ((!this.opaqueCursor && sort === "hot") || nextUpstream !== null);
-      return jsonResponse(200, {
+      const result = jsonResponse(200, {
         comments: this.mapEmoji ? mapCommentListEmoji(comments) : comments,
         ...(sort === "hot" && page === 1 && Array.isArray(featured)
           ? {
@@ -479,6 +499,34 @@ export class ReviewApi {
             }
           : {}),
       });
+      if (
+        countThreshold > 0 &&
+        Math.max(
+          comments.length,
+          parseInteger(String(data.totalCount ?? "")) ?? 0,
+        ) < countThreshold &&
+        page === 1 &&
+        this.transport instanceof ProviderTransport &&
+        this.transport.source === "qq" &&
+        (comments.length > 0 ||
+          (Array.isArray(featured) && featured.length > 0)) &&
+        !elapsed.expired &&
+        !request.signal.aborted
+      ) {
+        const count = await this.transport.commentCount(
+          songId,
+          AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(
+              Math.max(1, Math.ceil(Math.min(2000, elapsed.remaining))),
+            ),
+          ]),
+        );
+        if (count !== null)
+          result.headers.set("x-review-api-total-comments", String(count));
+        else this.log("Comment count: unavailable; using known list count");
+      }
+      return result;
     } catch (error) {
       if (error instanceof DeadlineError)
         return jsonResponse(504, {

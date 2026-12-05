@@ -138,3 +138,5 @@ Vercel 不推荐在其部署前叠加其他反向代理，原因和要求见 [�
 ## 可选多来源部署
 
 默认保持单来源。QQ 与酷狗各部署为独立服务，再在评论服务中配置地址及查询顺序；完整步骤、支持的接口与限制见 [多来源与独立上游部署](sources.md)。Vercel 的 Root Directory 分别选择 `upstreams/qq` 与 `upstreams/kugou`，评论服务继续使用仓库根目录。
+
+多来源评论数量阈值默认开启，值为 `100`。在项目 Environment Variables 中设置 `REVIEW_API_MIN_COMMENTS` 可调整，设 `0` 关闭；修改后重新部署。完整选源、计数口径和额外请求说明见 [评论数量阈值](sources.md#评论数量阈值)。

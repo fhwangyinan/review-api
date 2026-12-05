@@ -18,11 +18,12 @@ const upstream = createServer((request, response) => {
   calls.push(url.pathname);
   let body;
   if (url.pathname.startsWith("/qq/")) {
-    body = url.pathname.endsWith("/search")
-      ? {
-          code: 200,
-          items:
-            selected === "qq"
+    body = url.pathname.endsWith("/comment/count")
+      ? { code: 200, count: 250 }
+      : url.pathname.endsWith("/search")
+        ? {
+            code: 200,
+            items: ["qq", "threshold"].includes(selected)
               ? [
                   {
                     id: 8,
@@ -32,21 +33,21 @@ const upstream = createServer((request, response) => {
                   },
                 ]
               : [],
-        }
-      : {
-          code: 200,
-          comments: [
-            {
-              id: `qq-${url.searchParams.get("offset")}`,
-              content: "[微笑]",
-              nick: "Listener",
-              time: 1700000000,
-            },
-          ],
-          total: 25,
-          more: true,
-          nextCursor: "seq-" + (Number(url.searchParams.get("offset")) + 20),
-        };
+          }
+        : {
+            code: 200,
+            comments: [
+              {
+                id: `qq-${url.searchParams.get("offset")}`,
+                content: "[微笑]",
+                nick: "Listener",
+                time: 1700000000,
+              },
+            ],
+            total: 25,
+            more: true,
+            nextCursor: "seq-" + (Number(url.searchParams.get("offset")) + 20),
+          };
   } else if (url.pathname.startsWith("/kugou/")) {
     body = url.pathname.endsWith("/search")
       ? {
@@ -81,7 +82,7 @@ const upstream = createServer((request, response) => {
     body = {
       code: 200,
       result: {
-        songs: selected === "netease" ? [song] : [],
+        songs: ["netease", "threshold"].includes(selected) ? [song] : [],
         artists: [],
         albums: [],
       },
@@ -111,9 +112,16 @@ try {
   entry = "/app/dist/node.js";
 }
 try {
-  for (const source of ["legacy-single", "netease", "qq", "kugou"]) {
+  for (const source of [
+    "legacy-single",
+    "netease",
+    "qq",
+    "kugou",
+    "threshold",
+  ]) {
     selected = source === "legacy-single" ? "netease" : source;
     calls.length = 0;
+    const expectedSource = source === "threshold" ? "qq" : selected;
     const child = spawn(process.execPath, [entry], {
       env: {
         ...process.env,
@@ -126,6 +134,8 @@ try {
         SONG_ALIASES_JSON: "",
         SONG_ALIASES_FILE: "",
         REVIEW_API_MAP_EMOJI: "true",
+        // The last scenario exercises the default threshold and QQ's independent count.
+        REVIEW_API_MIN_COMMENTS: source === "threshold" ? "" : "0",
         ...(source === "legacy-single"
           ? {}
           : { REVIEW_API_SOURCE_ORDER: "netease,qq,kugou" }),
@@ -172,22 +182,24 @@ try {
         first.nextCursor,
         source === "legacy-single" ? /^v1\./ : /^ms1\./,
       );
-      if (source !== "legacy-single") assert.equal(first.source, source);
+      if (source !== "legacy-single")
+        assert.equal(first.source, expectedSource);
       if (selected === "netease")
         assert.ok(
           calls.every(
             (path) => !path.startsWith("/qq/") && !path.startsWith("/kugou/"),
           ),
         );
-      if (selected === "qq")
+      if (expectedSource === "qq")
         assert.ok(calls.every((path) => !path.startsWith("/kugou/")));
       const count = calls.length;
       params.set("page", "2");
       params.set("cursor", first.nextCursor);
       const second = await call();
       assert.equal(second.total, 25);
-      if (source !== "legacy-single") assert.equal(second.source, source);
-      if (["qq", "kugou"].includes(source)) {
+      if (source !== "legacy-single")
+        assert.equal(second.source, expectedSource);
+      if (["qq", "kugou"].includes(expectedSource)) {
         assert.notEqual(
           first.comments[0].commentId,
           second.comments[0].commentId,
@@ -196,7 +208,7 @@ try {
           calls
             .slice(count)
             .every((path) =>
-              path.startsWith(source === "qq" ? "/qq/" : "/kugou/"),
+              path.startsWith(expectedSource === "qq" ? "/qq/" : "/kugou/"),
             ),
         );
       }
@@ -226,5 +238,5 @@ for (let attempt = 0; attempt < 3; attempt++) {
 }
 if (tlsError) throw tlsError;
 console.log(
-  "Runtime passed: Unicode, single source, prioritized fallback, source-isolated pagination, emoji, DNS and HTTPS certificates",
+  "Runtime passed: Unicode, single source, prioritized fallback, comment-count threshold, source-isolated pagination, emoji, DNS and HTTPS certificates",
 );

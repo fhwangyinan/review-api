@@ -36,6 +36,12 @@ function lifetime(path: string, params: Record<string, string>, body: any) {
       extra = body.data?.hotComments;
       ttl = params.sortType === "3" ? 15000 : 60000;
       break;
+    case "/comment/count":
+      return Number.isSafeInteger(body.count) && body.count >= 0
+        ? body.count > 0
+          ? 60000
+          : 5000
+        : 0;
     case "/comment/music":
       rows = body.comments;
       extra = body.hotComments;
@@ -62,6 +68,7 @@ export class UpstreamCache {
         "/artist/songs",
         "/comment/new",
         "/comment/music",
+        "/comment/count",
       ].includes(path)
     )
       return undefined;

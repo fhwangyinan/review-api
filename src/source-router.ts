@@ -26,6 +26,7 @@ export class SourceRouter {
     private readonly secret: string,
     private readonly log: (message: string) => void,
     private readonly prefetchEnabled = true,
+    readonly minComments = 100,
   ) {
     if (
       !order.length ||
@@ -33,6 +34,8 @@ export class SourceRouter {
       order.some((s) => !["netease", "qq", "kugou"].includes(s))
     )
       throw new TypeError("Invalid REVIEW_API_SOURCE_ORDER");
+    if (!Number.isSafeInteger(minComments) || minComments < 0)
+      throw new TypeError("Invalid REVIEW_API_MIN_COMMENTS");
     for (const source of order) this.backends.set(source, make(source));
     this.binding = JSON.stringify(
       [...this.backends].map(([id, b]) => [id, b.endpoint]),
@@ -132,6 +135,51 @@ export class SourceRouter {
       }
       return new Request(childUrl, { headers, signal: request.signal });
     };
+    const reply = (source: CommentSource, status: number, body: any) => {
+      if (typeof body.nextCursor === "string") {
+        const payload = Buffer.from(
+          JSON.stringify([source, body.nextCursor, page + 1]),
+        ).toString("base64url");
+        body.nextCursor = `ms1.${payload}.${this.signature(payload, url)}`;
+      }
+      this.log(`Comment source: ${source} selected`);
+      if (legacy) {
+        const seen = new Set<string>();
+        const comments = [
+          ...(Array.isArray(body.hotComments) ? body.hotComments : []),
+          ...body.comments,
+        ].filter((c) => {
+          const id = String(c.commentId);
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        return json(200, {
+          code: 200,
+          msg: "success",
+          source,
+          body: comments.map((c) => ({
+            nick: c.user?.nickname ?? "",
+            avatarurl: c.user?.avatarUrl ?? "",
+            content: c.content ?? "",
+            praiseNum: c.likedCount ?? 0,
+            createTime: Math.trunc((c.time ?? 0) / 1000),
+            commentId: String(c.commentId),
+            type: 2,
+          })),
+        });
+      }
+      return json(status, { ...body, source });
+    };
+    const total = (value: unknown): number | null => {
+      if (
+        typeof value !== "number" &&
+        !(typeof value === "string" && /^\d+$/.test(value.trim()))
+      )
+        return null;
+      const n = Number(value);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
     const warmed = new Set<CommentSource>();
     let warmController: AbortController | undefined;
     const stopPrefetch = () => warmController?.abort();
@@ -162,6 +210,9 @@ export class SourceRouter {
       let error: Response | undefined,
         unsupported: Response | undefined,
         empty = false;
+      let best:
+        | { source: CommentSource; status: number; body: any; count: number }
+        | undefined;
       for (const source of selected ? [selected] : this.order) {
         if (
           !legacy &&
@@ -186,6 +237,8 @@ export class SourceRouter {
         } catch {
           response = json(502, { error: "Comment source request failed" });
         }
+        if (request.signal.aborted)
+          return json(499, { error: "Request cancelled" });
         const body = await response
           .clone()
           .json()
@@ -208,41 +261,30 @@ export class SourceRouter {
           this.log(`Comment source: ${source} empty`);
           continue;
         }
-        if (typeof body.nextCursor === "string") {
-          const payload = Buffer.from(
-            JSON.stringify([source, body.nextCursor, page + 1]),
-          ).toString("base64url");
-          body.nextCursor = `ms1.${payload}.${this.signature(payload, url)}`;
-        }
-        this.log(`Comment source: ${source} selected`);
-        if (legacy) {
-          const seen = new Set<string>();
-          const comments = [
-            ...(Array.isArray(body.hotComments) ? body.hotComments : []),
+        const visible = new Set(
+          [
             ...body.comments,
-          ].filter((c) => {
-            const id = String(c.commentId);
-            if (seen.has(id)) return false;
-            seen.add(id);
-            return true;
-          });
-          return json(200, {
-            code: 200,
-            msg: "success",
-            source,
-            body: comments.map((c) => ({
-              nick: c.user?.nickname ?? "",
-              avatarurl: c.user?.avatarUrl ?? "",
-              content: c.content ?? "",
-              praiseNum: c.likedCount ?? 0,
-              createTime: Math.trunc((c.time ?? 0) / 1000),
-              commentId: String(c.commentId),
-              type: 2,
-            })),
-          });
-        }
-        return json(response.status, { ...body, source });
+            ...(Array.isArray(body.hotComments) ? body.hotComments : []),
+          ].map((comment, index) =>
+            comment?.commentId == null
+              ? `missing-${index}`
+              : `id-${String(comment.commentId)}`,
+          ),
+        ).size;
+        const count = Math.max(
+          visible,
+          total(response.headers.get("x-review-api-total-comments")) ?? 0,
+          total(body.total) ?? 0,
+        );
+        if (selected || count >= this.minComments)
+          return reply(source, response.status, body);
+        if (!best || count > best.count)
+          best = { source, status: response.status, body, count };
+        this.log(
+          `Comment source: ${source} below minimum count=${count} minimum=${this.minComments}`,
+        );
       }
+      if (best) return reply(best.source, best.status, best.body);
       // An empty source cannot prove that a failed source has no comments.
       if (error) return error;
       if (empty)

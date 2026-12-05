@@ -100,6 +100,7 @@ function setup({
     qqUpstream: "https://qq.test",
     kugouUpstream: "https://kg.test",
     sourceOrder: order,
+    minComments: 0,
     fetcher,
     ...rest,
   });
@@ -312,6 +313,8 @@ test("malformed success responses are not reported as successful empty comments"
     }),
     "secret",
     () => {},
+    true,
+    0,
   );
   assert.equal((await router.fetch(new Request(base))).status, 502);
 });
@@ -436,6 +439,8 @@ test("a malformed continuation stays on its source and returns an error instead 
     }),
     "secret",
     () => {},
+    true,
+    0,
   );
   const first = await (await router.fetch(new Request(base))).json();
   const second = await router.fetch(
