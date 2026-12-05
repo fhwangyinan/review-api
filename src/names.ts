@@ -281,6 +281,9 @@ export const creditForms = (name: string) => [
 ];
 export const splitArtists = (value: string, separator: RegExp) =>
   value
+    // Normalize complete infix credits, preserving intrinsic leading/trailing
+    // symbols such as +44 and A+. Whole-name matching still uses the original.
+    .replace(/(?<=[^\s&+])\s*([&+])\s*(?=[^\s&+])/g, " $1 ")
     .split(separator)
     .map(artistNames)
     .filter((names) => names.length > 0);
