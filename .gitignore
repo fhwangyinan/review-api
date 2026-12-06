@@ -11,3 +11,6 @@ __pycache__/
 .container-build/
 .image-artifacts/
 .vercel/
+
+logs/
+*.log

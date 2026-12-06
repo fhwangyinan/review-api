@@ -10,6 +10,9 @@ export interface Env {
   REVIEW_API_SOURCE_ORDER?: string;
   REVIEW_API_PREFETCH?: string;
   REVIEW_API_MIN_COMMENTS?: string;
+  REVIEW_API_LOG_LEVEL?: string;
+  REVIEW_API_LOG_FORMAT?: string;
+  REVIEW_API_LOG_QUERY?: string;
   QQ_API_BASE_URL?: string;
   KUGOU_API_BASE_URL?: string;
 }

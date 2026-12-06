@@ -2,6 +2,10 @@
 
 [文档导航](README.md) · [接口](api.md) · [配置](configuration.md)
 
+## 先获取关联日志
+
+新日志通过响应头 `X-Request-ID` 和日志字段 `requestId` 关联同一次查询。默认 `info` 包含曲目时长、匹配阶段、评论数量和最终选源；需要候选评分、缓存与上游耗时时设 `REVIEW_API_LOG_LEVEL=debug`，重建容器或重新部署后复现一次，再改回 `info`。保留天数、导出文件和平台说明见 [日志与保留](logging.md)。
+
 ## 先确认服务入口
 
 ```bash

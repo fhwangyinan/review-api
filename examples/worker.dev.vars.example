@@ -7,3 +7,8 @@ API_PASSWORD=
 # Required: replace with an api-enhanced URL reachable by the Worker.
 WYY_API_BASE_URL=https://your-api-enhanced.example.com
 # CURSOR_SECRET=replace-with-a-long-random-value
+
+# Hosted logs use platform retention, not local rotating files.
+REVIEW_API_LOG_LEVEL=info
+REVIEW_API_LOG_FORMAT=json
+REVIEW_API_LOG_QUERY=true

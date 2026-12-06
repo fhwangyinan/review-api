@@ -1,15 +1,31 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   review-api:
     image: ghcr.io/fhwangyinan/review-api:latest
     pull_policy: always
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       - api-enhanced
       - qq-api
       - kugou-api
     ports:
       - "${REVIEW_API_PORT:-8383}:8383"
+    volumes:
+      - review-logs:/app/logs
     environment:
+      REVIEW_API_LOG_LEVEL: "${REVIEW_API_LOG_LEVEL:-info}"
+      REVIEW_API_LOG_FORMAT: "${REVIEW_API_LOG_FORMAT:-text}"
+      REVIEW_API_LOG_QUERY: "${REVIEW_API_LOG_QUERY:-true}"
+      REVIEW_API_LOG_DIR: "${REVIEW_API_LOG_DIR-/app/logs}"
+      REVIEW_API_LOG_RETENTION_DAYS: "${REVIEW_API_LOG_RETENTION_DAYS:-7}"
+      REVIEW_API_LOG_MAX_SIZE_MB: "${REVIEW_API_LOG_MAX_SIZE_MB:-10}"
+      REVIEW_API_LOG_MAX_FILES: "${REVIEW_API_LOG_MAX_FILES:-20}"
       WYY_API_BASE_URL: http://api-enhanced:3000
       REVIEW_API_SOURCE_ORDER: "${REVIEW_API_SOURCE_ORDER:-netease,qq,kugou}"
       REVIEW_API_PREFETCH: "${REVIEW_API_PREFETCH:-true}"
@@ -24,13 +40,19 @@ services:
     image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest
     pull_policy: always
     restart: unless-stopped
+    logging: *default-logging
 
   qq-api:
     image: ghcr.io/fhwangyinan/review-api:qq-latest
     pull_policy: always
     restart: unless-stopped
+    logging: *default-logging
 
   kugou-api:
     image: ghcr.io/fhwangyinan/review-api:kugou-latest
     pull_policy: always
     restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  review-logs:

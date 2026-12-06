@@ -1,4 +1,11 @@
 import {
+  diagnostic,
+  debugEnabled,
+  errorFields,
+  requestId,
+  bindLogContext,
+} from "./logging.js";
+import {
   Name,
   albumText,
   artistNames,
@@ -47,6 +54,7 @@ export class SongLookup {
     string,
     {
       work: Promise<number | null>;
+      ownerRequestId: string | undefined;
       recovering: boolean;
       listeners: Set<() => void>;
     }
@@ -71,13 +79,17 @@ export class SongLookup {
   ): Promise<number | null> {
     const key = JSON.stringify(query),
       found = cached(this.cache, key);
-    if (emptySource === null && found !== undefined) return found;
+    if (emptySource === null && found !== undefined) {
+      diagnostic("debug", "lookup.cache_hit", { trackId: found });
+      return found;
+    }
     if (deadline.expired) throw new DeadlineError();
     const pendingKey = key + ":" + emptySource;
     let entry = this.pending.get(pendingKey);
     if (!entry) {
       const next = {
         work: Promise.resolve<number | null>(null),
+        ownerRequestId: requestId(),
         recovering: false,
         listeners: new Set<() => void>(),
       };
@@ -96,15 +108,19 @@ export class SongLookup {
         .finally(() => this.pending.delete(pendingKey));
       entry = next;
       this.pending.set(pendingKey, entry);
-    }
-    if (onRecovery) {
-      entry.listeners.add(onRecovery);
-      if (entry.recovering) onRecovery();
+    } else
+      diagnostic("debug", "lookup.shared", {
+        ownerRequestId: entry.ownerRequestId,
+      });
+    const notify = onRecovery ? bindLogContext(onRecovery) : undefined;
+    if (notify) {
+      entry.listeners.add(notify);
+      if (entry.recovering) notify();
     }
     try {
       return await within(entry.work, deadline.remaining);
     } finally {
-      if (onRecovery) entry.listeners.delete(onRecovery);
+      if (notify) entry.listeners.delete(notify);
     }
   }
   tracks(songs: unknown): Track[] {
@@ -131,6 +147,7 @@ export class SongLookup {
   ): Promise<Record<string, any> | null> {
     const ms = Math.min(elapsed.remaining, this.requestTimeoutMs);
     if (ms <= 0) return null;
+    const started = performance.now();
     try {
       const response = await this.transport.request(
         path,
@@ -140,12 +157,38 @@ export class SongLookup {
           ...(elapsed.signal ? [elapsed.signal] : []),
         ]),
       );
-      return response.code === 200 &&
+      const valid =
+        response.code === 200 &&
         isMap(response.body) &&
         response.body.code === 200
-        ? response.body
-        : null;
+          ? response.body
+          : null;
+      diagnostic(valid ? "debug" : "warn", "lookup.upstream", {
+        path,
+        status: response.code,
+        businessCode:
+          typeof response.body?.code === "number"
+            ? response.body.code
+            : undefined,
+        durationMs: Math.round(performance.now() - started),
+        remainingMs: Math.round(elapsed.remaining),
+        valid: !!valid,
+        failureKind: valid
+          ? undefined
+          : response.code !== 200
+            ? "http_error"
+            : !isMap(response.body)
+              ? "non_json"
+              : "business_error",
+      });
+      return valid;
     } catch (error) {
+      diagnostic("warn", "lookup.upstream_failed", {
+        path,
+        ...errorFields(error),
+        durationMs: Math.round(performance.now() - started),
+        remainingMs: Math.round(elapsed.remaining),
+      });
       if (elapsed.signal?.aborted) return null;
       this.log(
         "Upstream request failed: " +
@@ -166,11 +209,17 @@ export class SongLookup {
       ),
       result = response?.result;
     if (!isMap(result)) return null;
-    return Array.isArray(result.songs)
+    const tracks = Array.isArray(result.songs)
       ? this.tracks(result.songs)
       : result.songCount === 0
         ? []
         : null;
+    diagnostic("debug", "lookup.search", {
+      path,
+      keywords,
+      candidates: tracks?.length ?? null,
+    });
+    return tracks;
   }
   alternateKeywords(keywords: string) {
     const normalized = nfkc(keywords);
@@ -224,6 +273,7 @@ export class SongLookup {
       )
       .map(([id]) => id);
     const initial = matcher.best(tracks.values());
+    this.reportMatch(matcher, tracks, initial, "ordinary");
     if (
       emptySource === null &&
       initial.confident &&
@@ -258,6 +308,7 @@ export class SongLookup {
         this.merge(tracks, page);
       }
     let match = matcher.best(tracks.values());
+    this.reportMatch(matcher, tracks, match, "expanded");
     if (!match.candidates.length) onRecovery();
     if (
       emptySource === null &&
@@ -300,6 +351,7 @@ export class SongLookup {
       incomplete ||= recovered.incomplete;
     }
     match = matcher.best(tracks.values(), true);
+    this.reportMatch(matcher, tracks, match, "final");
     if (
       matcher.resolvedArtist !== null &&
       match.reason === "ambiguous_recording" &&
@@ -347,6 +399,59 @@ export class SongLookup {
     if (match.reason !== "matched")
       this.log(`Comment lookup: ${match.reason} id=${source}`);
     return source;
+  }
+  private reportMatch(
+    matcher: Matcher,
+    tracks: Map<number, Track>,
+    match: ReturnType<Matcher["best"]>,
+    stage: string,
+  ) {
+    diagnostic("info", "lookup.match", {
+      stage,
+      candidates: tracks.size,
+      accepted: match.candidates.length,
+      confident: match.confident,
+      reason: match.reason,
+      trackId: match.candidates[0]?.track.id,
+      leaders: match.confident
+        ? undefined
+        : match.leaders.slice(0, 3).map((c) => ({
+            trackId: c.track.id,
+            score: +c.score.toFixed(1),
+            titleScore: +c.title.toFixed(3),
+            artistScore: +c.artist.toFixed(3),
+            albumScore: c.album,
+            durationGap: c.durationDifference,
+          })),
+    });
+    if (debugEnabled()) {
+      const candidates = [...tracks.values()]
+        .map((track) => {
+          const artist = matcher.artistScore(track),
+            title = matcher.titleScore(
+              track,
+              artist,
+              matcher.canRelaxAlbumVersion(track, artist),
+            );
+          return {
+            trackId: track.id,
+            title: [...track.titles][0],
+            artist: [...track.artists].join(" / "),
+            album: [...track.albums][0],
+            duration: track.duration,
+            durationGap: matcher.durationDifference(track),
+            titleScore: +title.toFixed(3),
+            artistScore: +artist.toFixed(3),
+            albumScore: matcher.albumMatch(track, title, artist),
+            priority: +matcher.detailPriority(track).toFixed(1),
+            eligible: matcher.score(track) !== null,
+            version: track.version,
+          };
+        })
+        .sort((a, b) => b.priority - a.priority)
+        .slice(0, 5);
+      diagnostic("debug", "lookup.candidates", { stage, candidates });
+    }
   }
   async commentCount(id: number, elapsed: Deadline): Promise<Count | null> {
     const hit = cached(this.commentCounts, id);

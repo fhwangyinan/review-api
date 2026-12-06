@@ -1,3 +1,10 @@
+import {
+  diagnostic,
+  errorFields,
+  logRequest,
+  requestId,
+  type Logger,
+} from "./logging.js";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { SongLookup } from "./lookup.js";
@@ -24,6 +31,7 @@ export interface ReviewApiOptions {
   fetcher?: typeof fetch;
   cursorSecret?: string;
   log?: (message: string) => void;
+  logger?: Logger;
   sourceOrder?: CommentSource[];
   prefetch?: boolean;
   /** Minimum total before accepting a source immediately; 0 restores first-nonempty selection. */
@@ -67,11 +75,15 @@ export class ReviewApi {
   readonly mapEmoji: boolean;
   readonly transport: Transport;
   readonly lookup: SongLookup;
-  private readonly pendingPages = new Map<string, Promise<UpstreamResponse>>();
+  private readonly pendingPages = new Map<
+    string,
+    { work: Promise<UpstreamResponse>; ownerRequestId: string | undefined }
+  >();
   private readonly cursorSecret?: string;
   private readonly log: (message: string) => void;
   private readonly router?: SourceRouter;
   private readonly opaqueCursor: boolean;
+  private readonly logger?: Logger;
   constructor(options: ReviewApiOptions = {}) {
     const minComments = options.minComments ?? 100;
     if (!Number.isSafeInteger(minComments) || minComments < 0)
@@ -82,6 +94,7 @@ export class ReviewApi {
     this.mapEmoji = options.mapEmoji ?? true;
     this.cursorSecret = options.cursorSecret;
     this.log = options.log ?? (() => {});
+    this.logger = options.logger;
     this.opaqueCursor = options.opaqueCursor ?? false;
     this.transport =
       options.transport ??
@@ -161,6 +174,22 @@ export class ReviewApi {
     onRecovery?: () => void,
     countThreshold = 0,
   ): Promise<Response> {
+    return logRequest(
+      this.logger,
+      request,
+      this.router
+        ? undefined
+        : this.transport instanceof ProviderTransport
+          ? this.transport.source
+          : "netease",
+      () => this.fetchInternal(request, onRecovery, countThreshold),
+    );
+  }
+  private async fetchInternal(
+    request: Request,
+    onRecovery?: () => void,
+    countThreshold = 0,
+  ): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS")
       return new Response("", { headers: jsonHeaders });
@@ -180,6 +209,7 @@ export class ReviewApi {
       try {
         return await this.legacy(request);
       } catch (error) {
+        diagnostic("error", "legacy.failed", errorFields(error));
         this.log("Legacy comment request failed");
         return jsonResponse(502, { error: "api-enhanced request failed" });
       }
@@ -282,7 +312,13 @@ export class ReviewApi {
     const key = JSON.stringify(params),
       remaining = elapsed.remaining;
     if (remaining <= 0) return { code: 504, body: null };
-    let work = this.pendingPages.get(key);
+    const existing = this.pendingPages.get(key);
+    let work = existing?.work;
+    if (existing)
+      diagnostic("debug", "comments.shared", {
+        trackId: Number(params.id),
+        ownerRequestId: existing.ownerRequestId,
+      });
     if (!work) {
       work = (async () => {
         try {
@@ -300,10 +336,19 @@ export class ReviewApi {
           };
         }
       })().finally(() => this.pendingPages.delete(key));
-      this.pendingPages.set(key, work);
+      this.pendingPages.set(key, { work, ownerRequestId: requestId() });
     }
     try {
-      return await within(work, remaining);
+      const started = performance.now();
+      const response = await within(work, remaining);
+      diagnostic(response.code >= 400 ? "warn" : "debug", "comments.page", {
+        trackId: Number(params.id),
+        status: response.code,
+        page: Number(params.pageNo),
+        sort: params.sortType === "3" ? "latest" : "hot",
+        durationMs: Math.round(performance.now() - started),
+      });
+      return response;
     } catch {
       return { code: 504, body: null };
     }
@@ -436,6 +481,11 @@ export class ReviewApi {
           (empty || retryable) &&
           !elapsed.expired
         ) {
+          diagnostic("info", "comments.recovery", {
+            trackId: songId,
+            reason: empty ? "empty" : "upstream_failure",
+            status: response.code,
+          });
           onRecovery?.();
           triedAlternative = true;
           try {
@@ -449,6 +499,10 @@ export class ReviewApi {
               return jsonResponse(504, {
                 error: "Comment request deadline exceeded",
               });
+            diagnostic("warn", "comments.recovery_unavailable", {
+              trackId: songId,
+              ...errorFields(error),
+            });
             this.log("Comment lookup: source_recovery_unavailable");
           }
         }
@@ -477,6 +531,15 @@ export class ReviewApi {
         comments.length > 0 &&
         data.hasMore === true &&
         ((!this.opaqueCursor && sort === "hot") || nextUpstream !== null);
+      diagnostic("info", "comments.result", {
+        trackId: songId,
+        comments: comments.length,
+        featured: Array.isArray(featured) ? featured.length : 0,
+        total: data.totalCount,
+        page,
+        sort,
+        hasMore,
+      });
       const result = jsonResponse(200, {
         comments: this.mapEmoji ? mapCommentListEmoji(comments) : comments,
         ...(sort === "hot" && page === 1 && Array.isArray(featured)
@@ -522,6 +585,12 @@ export class ReviewApi {
             ),
           ]),
         );
+        diagnostic(count === null ? "warn" : "debug", "comments.total", {
+          trackId: songId,
+          total: count,
+          listTotal: data.totalCount,
+          fallback: count === null,
+        });
         if (count !== null)
           result.headers.set("x-review-api-total-comments", String(count));
         else this.log("Comment count: unavailable; using known list count");
@@ -532,6 +601,7 @@ export class ReviewApi {
         return jsonResponse(504, {
           error: "Comment request deadline exceeded",
         });
+      diagnostic("error", "comments.failed", errorFields(error));
       this.log(
         "Comment request failed: " +
           (error instanceof Error ? error.message : "upstream failure"),
@@ -583,6 +653,11 @@ export class ReviewApi {
       tracks.find((row: any) => row.name === song && row.artist === artist) ??
       tracks.find((row: any) => row.name === song) ??
       tracks[0];
+    diagnostic("info", "legacy.match", {
+      candidates: tracks.length,
+      trackId: selected?.id,
+      reason: selected ? "legacy_selection" : "no_candidate",
+    });
     if (!selected)
       return jsonResponse(200, { code: 200, msg: "success", body: [] });
     const page = await this.transport.request(
@@ -598,6 +673,12 @@ export class ReviewApi {
       data.hotComments != null
         ? [...data.hotComments, ...data.comments]
         : [];
+    diagnostic("info", "legacy.result", {
+      trackId: selected.id,
+      comments: list.length,
+      total: isMap(data) ? data.total : undefined,
+      status: page.code,
+    });
     return jsonResponse(200, {
       code: 200,
       msg: "success",

@@ -95,6 +95,9 @@ const keys = [
   "REVIEW_API_MIN_COMMENTS",
   "REVIEW_API_SOURCE_ORDER",
   "QQ_API_BASE_URL",
+  "REVIEW_API_LOG_LEVEL",
+  "REVIEW_API_LOG_FORMAT",
+  "REVIEW_API_LOG_QUERY",
 ];
 const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 let upstream;
@@ -275,4 +278,43 @@ test("Vercel uses the default comment threshold and rebuilds its warm handler wh
   );
   assert.equal(invalid.status, 500);
   assert.equal(calls.length, 0);
+});
+
+test("Vercel emits correlated structured logs and honours warm-instance log setting changes", async () => {
+  configure({ REVIEW_API_LOG_FORMAT: "json", REVIEW_API_LOG_LEVEL: "debug" });
+  const logs = [],
+    original = console.log;
+  console.log = (record) => logs.push(record);
+  try {
+    const response = await entry.fetch(
+      new Request(
+        "https://test/comments?title=Signal&artist=Artist&duration=200&token=private-token",
+      ),
+    );
+    assert.equal(response.status, 200);
+    const id = response.headers.get("X-Request-ID");
+    assert.match(id, /^[a-f0-9-]{36}$/);
+    assert.ok(
+      logs.some((r) => r.event === "lookup.match" && r.requestId === id),
+    );
+    assert.ok(
+      logs.some((r) => r.event === "request.completed" && r.requestId === id),
+    );
+    assert.ok(!JSON.stringify(logs).includes("private-token"));
+    logs.length = 0;
+    configure({ REVIEW_API_LOG_LEVEL: "silent" });
+    assert.equal(
+      (
+        await entry.fetch(
+          new Request(
+            "https://test/comments?title=Signal&artist=Artist&duration=200",
+          ),
+        )
+      ).status,
+      200,
+    );
+    assert.equal(logs.length, 0);
+  } finally {
+    console.log = original;
+  }
 });

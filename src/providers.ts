@@ -1,3 +1,4 @@
+import { diagnostic, errorFields } from "./logging.js";
 import {
   ApiEnhancedTransport,
   cached,
@@ -98,12 +99,49 @@ export class ProviderTransport implements Transport {
   ) {
     const url = new URL(this.endpoint.replace(/\/+$/, "") + path);
     url.search = new URLSearchParams(params).toString();
-    const response = await this.fetcher(url, {
-      signal,
-      headers: { "User-Agent": "music-review-api" },
-    });
-    const body: unknown = await response.json();
-    return { response, body };
+    const started = performance.now();
+    let response: Response | undefined;
+    try {
+      response = await this.fetcher(url, {
+        signal,
+        headers: { "User-Agent": "music-review-api" },
+      });
+      const body: unknown = await response.json();
+      const businessOk =
+        isMap(body) &&
+        (this.source === "qq"
+          ? body.code === 200
+          : body.status === 1 &&
+            noError(body.error_code) &&
+            noError(body.err_code));
+      diagnostic(
+        response.ok && businessOk ? "debug" : "warn",
+        "provider.response",
+        {
+          provider: this.source,
+          path,
+          status: response.status,
+          durationMs: Math.round(performance.now() - started),
+          businessCode: isMap(body)
+            ? [body.code, body.error_code, body.err_code].find(
+                (value) => typeof value === "number",
+              )
+            : undefined,
+          businessValid: businessOk,
+        },
+      );
+      return { response, body };
+    } catch (error) {
+      diagnostic("warn", "provider.failed", {
+        provider: this.source,
+        path,
+        status: response?.status,
+        failureKind: response ? "invalid_json" : "network_error",
+        ...errorFields(error),
+        durationMs: Math.round(performance.now() - started),
+      });
+      throw error;
+    }
   }
   private track(item: Record<string, any>): Record<string, any> | null {
     const qq = this.source === "qq",

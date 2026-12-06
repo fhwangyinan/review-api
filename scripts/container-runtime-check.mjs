@@ -134,6 +134,7 @@ try {
         SONG_ALIASES_JSON: "",
         SONG_ALIASES_FILE: "",
         REVIEW_API_MAP_EMOJI: "true",
+        REVIEW_API_LOG_DIR: "",
         // The last scenario exercises the default threshold and QQ's independent count.
         REVIEW_API_MIN_COMMENTS: source === "threshold" ? "" : "0",
         ...(source === "legacy-single"

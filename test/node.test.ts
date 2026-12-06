@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
@@ -61,10 +61,14 @@ for (const entry of [
           API_PASSWORD: "",
           SONG_ALIASES_FILE: "",
           SONG_ALIASES_JSON: "",
+          REVIEW_API_LOG_DIR: join(cwd, "logs"),
+          REVIEW_API_LOG_FORMAT: "json",
+          REVIEW_API_LOG_RETENTION_DAYS: "2",
         },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stderr = "";
+      let seenRequestId: string | null = null;
       child.stderr.on("data", (value) => (stderr += String(value)));
       try {
         const port = await new Promise<number>((accept, reject) => {
@@ -88,6 +92,8 @@ for (const entry of [
           `http://127.0.0.1:${port}/comments?title=Signal&artist=Artist`,
         );
         assert.equal(response.status, 200);
+        seenRequestId = response.headers.get("X-Request-ID");
+        assert.match(seenRequestId!, /^[a-f0-9-]{36}$/);
         const data = (await response.json()) as any;
         assert.equal(data.comments[0].content, "😆📣😘");
         assert.equal(
@@ -98,7 +104,32 @@ for (const entry of [
         child.kill("SIGTERM");
         if (child.exitCode === null) await once(child, "exit");
         await new Promise<void>((resolve) => upstream.close(() => resolve()));
-        await rm(cwd, { recursive: true, force: true });
+        try {
+          if (seenRequestId) {
+            const names = await readdir(join(cwd, "logs"));
+            assert.ok(names.length);
+            const records = (
+              await Promise.all(
+                names.map((name) => readFile(join(cwd, "logs", name), "utf8")),
+              )
+            )
+              .join("")
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line));
+            assert.ok(
+              records.some(
+                (r) =>
+                  r.requestId === seenRequestId &&
+                  r.event === "request.completed" &&
+                  r.status === 200,
+              ),
+            );
+            assert.equal(records.at(-1).event, "server.stopped");
+          }
+        } finally {
+          await rm(cwd, { recursive: true, force: true });
+        }
       }
     },
   );

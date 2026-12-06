@@ -19,3 +19,6 @@ test-vercel
 **/node_modules
 **/.vercel
 upstreams/test
+
+logs
+*.log

@@ -153,3 +153,5 @@ Workers 计划存在 CPU、子请求和请求量限制，复杂冷缓存查询�
 默认保持单来源。QQ 与酷狗各部署为独立服务，再在评论服务中配置地址及查询顺序；完整步骤、支持的接口与限制见 [多来源与独立上游部署](sources.md)。Vercel 的 Root Directory 分别选择 `upstreams/qq` 与 `upstreams/kugou`，评论服务继续使用仓库根目录。
 
 多来源评论数量阈值默认开启，值为 `100`。在 Worker 变量中设置 `REVIEW_API_MIN_COMMENTS` 可调整，设 `0` 关闭；修改后保存并重新部署。完整规则见 [评论数量阈值](sources.md#评论数量阈值)。
+
+日志可配置 `REVIEW_API_LOG_LEVEL`、`REVIEW_API_LOG_FORMAT` 和 `REVIEW_API_LOG_QUERY`，推荐结构化 JSON；通过响应头 `X-Request-ID` 关联事件。文件滚动变量只适用于 Node.js/Docker，云端保留由平台管理，详见 [日志与保留](logging.md)。

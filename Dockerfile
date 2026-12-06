@@ -15,7 +15,8 @@ FROM node:22-alpine3.24 AS node-runtime
 FROM alpine:3.24 AS runtime
 RUN apk add --no-cache libstdc++ libatomic ca-certificates \
     && addgroup -g 1000 node \
-    && adduser -u 1000 -G node -D node
+    && adduser -u 1000 -G node -D node \
+    && mkdir -p /app/logs && chown node:node /app/logs
 ENV NODE_ENV=production \
     PORT=8383 \
     API_USERNAME="" \

@@ -1,3 +1,4 @@
+import { diagnostic, errorFields, requestId } from "./logging.js";
 import { UpstreamCache } from "./upstream-cache.js";
 
 export interface UpstreamResponse {
@@ -55,6 +56,7 @@ export class ApiEnhancedTransport implements Transport {
     string,
     {
       controller: AbortController;
+      ownerRequestId: string | undefined;
       users: number;
       work: Promise<UpstreamResponse>;
     }
@@ -75,13 +77,17 @@ export class ApiEnhancedTransport implements Transport {
     signal.throwIfAborted();
     const key = this.cache.key(path, params);
     const hit = key === undefined ? undefined : this.cache.get(key);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      diagnostic("debug", "upstream.cache_hit", { path });
+      return hit;
+    }
     if (key === undefined) return this.load(path, params, signal);
     let entry = this.pending.get(key);
     if (!entry) {
       const controller = new AbortController();
       const next = {
         controller,
+        ownerRequestId: requestId(),
         users: 0,
         work: Promise.resolve().then(() =>
           this.load(path, params, controller.signal, key),
@@ -93,6 +99,11 @@ export class ApiEnhancedTransport implements Transport {
       entry = next;
       this.pending.set(key, entry);
     }
+    if (entry.users)
+      diagnostic("debug", "upstream.shared", {
+        path,
+        ownerRequestId: entry.ownerRequestId,
+      });
     entry.users++;
     let abort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
@@ -119,10 +130,26 @@ export class ApiEnhancedTransport implements Transport {
     signal.throwIfAborted();
     const url = new URL(this.baseUrl.replace(/\/+$/, "") + path);
     url.search = new URLSearchParams(params).toString();
-    const response = await this.fetcher(url, {
-      signal,
-      headers: { "User-Agent": "music-review-api/1.3.5" },
-    });
+    const started = performance.now();
+    let response: Response;
+    try {
+      response = await this.fetcher(url, {
+        signal,
+        headers: { "User-Agent": "music-review-api" },
+      });
+      diagnostic(response.ok ? "debug" : "warn", "upstream.response", {
+        path,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+      });
+    } catch (error) {
+      diagnostic("warn", "upstream.failed", {
+        path,
+        ...errorFields(error),
+        durationMs: Math.round(performance.now() - started),
+      });
+      throw error;
+    }
     const text = await response.text();
     signal.throwIfAborted();
     let body: unknown;

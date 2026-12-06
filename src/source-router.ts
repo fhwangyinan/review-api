@@ -1,3 +1,9 @@
+import {
+  diagnostic,
+  errorFields,
+  selectedSource,
+  withLogContext,
+} from "./logging.js";
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -135,13 +141,34 @@ export class SourceRouter {
       }
       return new Request(childUrl, { headers, signal: request.signal });
     };
-    const reply = (source: CommentSource, status: number, body: any) => {
+    const reply = (
+      source: CommentSource,
+      status: number,
+      body: any,
+      comparedCount?: number,
+    ) => {
       if (typeof body.nextCursor === "string") {
         const payload = Buffer.from(
           JSON.stringify([source, body.nextCursor, page + 1]),
         ).toString("base64url");
         body.nextCursor = `ms1.${payload}.${this.signature(payload, url)}`;
       }
+      selectedSource(source);
+      diagnostic("info", "source.selected", {
+        selectedSource: source,
+        total: body.total,
+        comments: body.comments.length,
+        page,
+        minComments: this.minComments,
+        comparedCount,
+        reason: selected
+          ? "cursor_pinned"
+          : this.minComments === 0
+            ? "first_nonempty"
+            : (comparedCount ?? 0) >= this.minComments
+              ? "minimum_reached"
+              : "best_available",
+      });
       this.log(`Comment source: ${source} selected`);
       if (legacy) {
         const seen = new Set<string>();
@@ -201,9 +228,21 @@ export class SourceRouter {
         .then(async () => {
           if (signal.aborted) return;
           this.log(`Comment source: ${next} prefetch`);
-          await backend.prefetch!(requestFor(next), signal);
+          await withLogContext(
+            { source: next, phase: "prefetch" },
+            async () => {
+              diagnostic("debug", "source.prefetch_started");
+              await backend.prefetch!(requestFor(next), signal);
+              diagnostic("debug", "source.prefetch_completed");
+            },
+          );
         })
-        .catch(() => {});
+        .catch((error) =>
+          diagnostic("debug", "source.prefetch_stopped", {
+            targetSource: next,
+            ...errorFields(error),
+          }),
+        );
     };
     request.signal.addEventListener("abort", stopPrefetch, { once: true });
     try {
@@ -224,17 +263,35 @@ export class SourceRouter {
           });
           if (selected) return unavailable;
           unsupported ??= unavailable;
+          diagnostic("info", "source.skipped", {
+            targetSource: source,
+            reason: "unsupported_sort",
+            sort: "latest",
+          });
           this.log("Comment source: kugou latest sorting unavailable");
           continue;
         }
         if (request.signal.aborted)
           return json(499, { error: "Request cancelled" });
         let response: Response;
+        const sourceStarted = performance.now();
         try {
-          response = await this.backends
-            .get(source)!
-            .fetch(requestFor(source), () => prefetchNext(source));
-        } catch {
+          response = await withLogContext(
+            { source, phase: "query" },
+            async () => {
+              diagnostic("debug", "source.started", {
+                minComments: this.minComments,
+              });
+              return this.backends
+                .get(source)!
+                .fetch(requestFor(source), () => prefetchNext(source));
+            },
+          );
+        } catch (error) {
+          diagnostic("warn", "source.failed", {
+            targetSource: source,
+            ...errorFields(error),
+          });
           response = json(502, { error: "Comment source request failed" });
         }
         if (request.signal.aborted)
@@ -250,9 +307,24 @@ export class SourceRouter {
             : response;
           if (selected) return failure;
           error ??= failure;
+          diagnostic("warn", "source.unavailable", {
+            targetSource: source,
+            status: failure.status,
+            durationMs: Math.round(performance.now() - sourceStarted),
+          });
           this.log(`Comment source: ${source} unavailable`);
           continue;
         }
+        diagnostic("info", "source.result", {
+          targetSource: source,
+          status: response.status,
+          durationMs: Math.round(performance.now() - sourceStarted),
+          comments: body.comments.length,
+          listTotal: body.total,
+          overallTotal: total(
+            response.headers.get("x-review-api-total-comments"),
+          ),
+        });
         const hasComments =
           body.comments.length > 0 ||
           (Array.isArray(body.hotComments) && body.hotComments.length > 0);
@@ -276,15 +348,29 @@ export class SourceRouter {
           total(response.headers.get("x-review-api-total-comments")) ?? 0,
           total(body.total) ?? 0,
         );
-        if (selected || count >= this.minComments)
-          return reply(source, response.status, body);
+        if (selected) return reply(source, response.status, body);
+        if (count >= this.minComments)
+          return reply(source, response.status, body, count);
         if (!best || count > best.count)
           best = { source, status: response.status, body, count };
+        diagnostic("info", "source.below_minimum", {
+          targetSource: source,
+          count,
+          minComments: this.minComments,
+        });
         this.log(
           `Comment source: ${source} below minimum count=${count} minimum=${this.minComments}`,
         );
       }
-      if (best) return reply(best.source, best.status, best.body);
+      if (best) {
+        diagnostic("info", "source.best_available", {
+          selectedSource: best.source,
+          count: best.count,
+          minComments: this.minComments,
+          partialFailure: !!error,
+        });
+        return reply(best.source, best.status, best.body, best.count);
+      }
       // An empty source cannot prove that a failed source has no comments.
       if (error) return error;
       if (empty)

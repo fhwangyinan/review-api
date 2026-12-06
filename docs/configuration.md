@@ -15,6 +15,13 @@
 | `API_USERNAME`         | 空                                                                 | 访问令牌计算字段；与密码都为空时不鉴权                                   |
 | `API_PASSWORD`         | 空                                                                 | 任一鉴权字段非空即启用鉴权，不是 Basic Auth                              |
 | `REVIEW_API_MAP_EMOJI` | 开启                                                               | `false`、`0`、`off`、`no` 关闭；忽略大小写与两端空白                     |
+| `REVIEW_API_LOG_LEVEL` | `info` | `debug/info/warn/error/silent`，所有入口通用 |
+| `REVIEW_API_LOG_FORMAT` | `text` | `text` 或 `json`，托管平台推荐 `json` |
+| `REVIEW_API_LOG_QUERY` | `true` | 是否记录曲目名称与搜索关键词，`false` 关闭 |
+| `REVIEW_API_LOG_DIR` | Node.js 不落盘；Compose 为 `/app/logs` | 仅 Node.js/Docker；空值关闭文件日志 |
+| `REVIEW_API_LOG_RETENTION_DAYS` | `7` | 文件最多保留天数，正整数，`1–3650` |
+| `REVIEW_API_LOG_MAX_SIZE_MB` | `10` | 单文件最大 MiB，正整数，`1–1024` |
+| `REVIEW_API_LOG_MAX_FILES` | `20` | 最多保留文件数，正整数，`1–1000` |
 | `CURSOR_SECRET`        | 根据鉴权与上游配置派生                                             | 可选的非空分页 HMAC 密钥；多个实例保持相同                               |
 | `SONG_ALIASES_JSON`    | 未配置                                                             | 以歌曲 ID 为键的别名 JSON 文本                                           |
 | `SONG_ALIASES_FILE`    | 未配置                                                             | 仅 Node.js / Docker；别名 JSON 文件路径，优先于 JSON 变量                |
@@ -123,3 +130,5 @@ Workers / Vercel 将整个 JSON 文本填入 `SONG_ALIASES_JSON`。Node.js 可�
 现代 `/comments` 的搜索与评论回退共享十秒预算。内存缓存回收、部署更新、不同实例等可能导致重新请求上游。签名游标会固定选中的歌曲 ID，不要求翻页落在同一个实例；各实例的上游与签名配置须一致。
 
 多来源模式按优先级决定返回结果，每个正式查询来源沿用十秒预算，最坏仍可能接近三十秒。默认允许一个下一来源轻量预取与当前来源重叠，不会同时运行三个来源的完整流程。上一来源已有评论时立即返回。缓存与请求合并在各来源实例中分别生效，不跨平台复用 ID 或响应。
+
+日志事件、请求 ID、文件滚动、持久化卷及托管限制见 [日志与保留](logging.md)。

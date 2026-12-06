@@ -15,3 +15,11 @@ export {
 export { optionsFromEnv, type Env } from "./config.js";
 export { ProviderTransport } from "./providers.js";
 export type { CommentSource } from "./source-router.js";
+
+export {
+  Logger,
+  logOptions,
+  type LogOptions,
+  type LogRecord,
+  type LogLevel,
+} from "./logging.js";

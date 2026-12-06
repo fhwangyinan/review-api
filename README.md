@@ -187,6 +187,8 @@ curl -G 'http://localhost:8383/comments' \
 
 修改 `.env` 后执行 `docker compose up -d`。上表使用 Compose 输入变量名；Workers、Vercel 和 Node.js 的配置位置及运行时变量名见 [配置参考](docs/configuration.md)。
 
+日志默认使用 `info`；需要候选评分和上游耗时时设置 `REVIEW_API_LOG_LEVEL=debug`。新版 Docker 模板将主服务文件日志保存到独立卷，默认保留 7 天，可通过 `REVIEW_API_LOG_RETENTION_DAYS` 调整。查看、导出及云端差异见 [日志与保留](docs/logging.md)。
+
 ## 更新
 
 在原部署目录执行：
@@ -206,7 +208,7 @@ docker compose up -d
 | 云端部署       | [Cloudflare Workers](docs/workers.md) · [Vercel](docs/vercel.md)                                                                                              |
 | 上游与评论来源 | [上游 API 指南](docs/upstream.md) · [多来源配置与部署](docs/sources.md)                                                                                       |
 | 接口与设置     | [HTTP 接口](docs/api.md) · [配置参考](docs/configuration.md)                                                                                                  |
-| 域名与排错     | [域名和访问优化](docs/domains.md) · [排错指南](docs/troubleshooting.md)                                                                                       |
+| 域名与排错     | [域名和访问优化](docs/domains.md) · [排错指南](docs/troubleshooting.md) · [日志与保留](docs/logging.md)                                                                                       |
 | 开发与模块使用 | [Node.js / npm 模块](docs/node.md) · [全部文档及示例](docs/README.md)                                                                                         |
 
 代码使用 [MIT License](LICENSE)，第三方组件说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

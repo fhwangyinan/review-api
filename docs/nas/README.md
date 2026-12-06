@@ -81,3 +81,7 @@ docker compose -f docker-compose.yml up -d
 文件实际叫 `compose.yaml` 时对应替换。若系统仅提供 `docker-compose` 命令，可使用该命令的等效操作；先确认其支持当前 YAML。使用原目录和原项目名，避免意外创建第二套项目。可先用 `docker compose ls` 查看实际项目名和配置文件位置；若项目名不同于当前目录名，命令需加 `-p 实际项目名`。
 
 可选别名文件的挂载和读取权限见 [Docker 配置文件说明](../docker.md#自定义别名和配置文件)，其他问题见 [排错指南](../troubleshooting.md)。
+
+## 日志保留
+
+新版 NAS 模板中，主服务日志卷为 `review-logs:/app/logs`，在 `review-api.environment` 修改 `REVIEW_API_LOG_RETENTION_DAYS: "7"` 可调整保留天数。文件数或大小限制先到时会提前清理，运行时请确保日志卷保留。通过 `docker compose cp` 可导出目录；宿主机目录绑定、权限、诊断级别与关闭落盘见 [日志文档](../logging.md)。

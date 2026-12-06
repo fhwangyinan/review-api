@@ -63,6 +63,8 @@ test(
         "https://review.test/comments?title=说明书&artist=西野加奈&duration=259.013&sort=latest",
       );
       assert.equal(initial.status, 200);
+      const firstRequestId = initial.headers.get("X-Request-ID");
+      assert.match(firstRequestId!, /^[a-f0-9-]{36}$/);
       const first = (await initial.json()) as any;
       assert.equal(first.comments[0].content, "🙂🐶🏆");
       assert.equal(first.total, 95);
@@ -90,6 +92,7 @@ test(
           }),
       );
       assert.equal(next.status, 200);
+      assert.notEqual(next.headers.get("X-Request-ID"), firstRequestId);
       assert.equal(((await next.json()) as any).comments[0].content, "🙂🐶🏆");
       assert.equal(calls.length, 1);
       assert.equal(calls[0].uri, "/comment/new");
