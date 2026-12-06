@@ -8,7 +8,7 @@
 
 ## 让 AI Agent 帮你部署
 
-选择一种方式，展开并复制对应 Prompt。每份都先列出需要询问的信息，再给出部署步骤和验收要求；仓库地址、账号或服务器信息不完整时，让 Agent 先问你。
+选择一种方式，展开并复制对应 Prompt。项目地址与默认配置已写入，Agent 会读取已有环境、直接部署和验证，只在缺少必要信息或遇到无法判断的冲突时询问你。
 
 <details>
 <summary>Docker / NAS 部署 Prompt</summary>
@@ -17,25 +17,28 @@
 
 ```text
 请帮我在装有 Docker 的 NAS 或 Linux 机器上部署歌曲评论接口，并连接 api-enhanced、QQ 和酷狗三个独立上游。
+项目仓库：https://github.com/fhwangyinan/review-api
 
-先问我，不要自己猜：
-1. 要部署的项目或 fork 的 Git 仓库地址是什么？如果当前目录已有项目，先列出其远程地址让我核对。
-2. 部署在哪台机器上，是什么 NAS 系统或 Linux？你能直接操作终端、通过 SSH 连接，还是需要我在 NAS 图形界面操作？
-3. 配置放在哪个目录？评论接口用哪个宿主机端口（默认 8383），只在局域网用还是需要外网访问？
-4. 三个上游是否全部部署在这台机器上？有可复用的上游时，分别给出类型和根地址；已有同项目容器时，先确认是升级还是新建。
-5. 要不要访问鉴权和自定义域名？需要域名时，问清主机名、现有反向代理和证书管理方式。
-6. 用哪首歌验证？请我给出歌名、艺人和时长，时长单位是秒；专辑名可选。
-已回答的信息列为已知项；缺少的主动问我，拿到答复后再执行相关步骤。需要我手动操作时给出具体步骤，等待我完成后继续。
+执行方式：
+- 先检查当前目录、Docker context、已连接主机及已有项目；没有本项目源码时拉取上述仓库。已有属于本项目的 fork 或兼容上游时优先复用。
+- 能从工具、配置或文档确定的参数自行读取，按下面默认值直接创建配置、部署和验证，持续完成整个流程。
+- 默认使用当前已连接的 Docker 主机，选择未占用的 review-api-deploy 目录，端口 8383，四个服务都在本机部署。保留已有鉴权；新建部署使用仓库默认配置。域名、公网转发及反向代理按我提出的需求配置。
+
+只有以下信息确实缺失时才问我：
+1. 无法确定或访问目标 Docker 主机时，询问目标服务器/NAS 及可用连接方式；需要我登录或在 NAS 界面操作时，给出具体步骤。
+2. 已有目录、容器或端口的用途不明确，继续操作需要覆盖配置或改动其他服务时，询问如何处理。
+3. 我要求复用外部上游、绑定域名或使用特定鉴权，但现有配置不足时，询问缺少的地址、域名或必要设置。
+把当前阶段必要的问题合并询问，只暂停依赖这些答案的步骤，其他工作继续完成。不要把占位符当作实际配置。
 
 请遵守：
 - 密码、访问令牌等敏感值保存在本地环境文件，不打印到对话里；展示配置时脱敏。
-- 只开放我选的评论服务端口；本机三个上游保持 Docker 内网访问。
-- 写配置前先给我看脱敏内容；重建已有容器、调整端口或修改反向代理前先说明影响，保留原配置以便回退。
+- 只开放选定的评论服务端口；本机三个上游保持 Docker 内网访问。
+- 写配置、部署和验证可直接执行；更新已有部署时先备份并保留其他服务配置，涉及用途不明的覆盖或额外系统改动时再问我。
 
 步骤：
 1. 阅读 AGENTS.md、docs/docker.md、docs/sources.md、docs/configuration.md 和 docs/api.md。NAS 额外阅读 docs/nas/README.md 及对应系统教程。运行 docker info 和 docker compose version，确认引擎、Compose 与架构可用。
-2. 在我指定的目录准备 compose.yaml。使用仓库模板，NAS 编辑器可用 examples/compose.nas.yaml；已有文件先备份并合并。默认四个服务为 review-api、api-enhanced、qq-api、kugou-api，沿用模板的 latest 镜像标签、pull_policy 和重启策略。
-3. 写入 .env，默认值如下，按我的回答调整：
+2. 在已指定的目录或自行选择的未占用目录中准备 compose.yaml。使用仓库模板，NAS 编辑器可用 examples/compose.nas.yaml；已有文件先备份并合并。默认四个服务为 review-api、api-enhanced、qq-api、kugou-api，沿用模板的 latest 镜像标签、pull_policy 和重启策略。
+3. 写入 .env，默认值如下；已有配置或我明确提出的设置优先：
    REVIEW_API_PORT=8383
    REVIEW_API_SOURCE_ORDER=netease,qq,kugou
    REVIEW_API_MIN_COMMENTS=100
@@ -43,7 +46,7 @@
    REVIEW_API_MAP_EMOJI=true
    本机上游地址保留模板的 http://api-enhanced:3000、http://qq-api:3000、http://kugou-api:3000。复用外部上游时替换对应 URL，并调整不再需要的服务及 depends_on。鉴权使用 REVIEW_API_USERNAME / REVIEW_API_PASSWORD，由模板映射为应用变量，令牌按 docs/api.md 计算。
 4. 依次执行 docker compose config --quiet、docker compose pull、docker compose up -d、docker compose ps。检查容器日志与三个上游的 JSON 接口；只有网页、登录页或 HTML 错误页不算上游可用。
-5. 使用我提供的曲目请求 http://机器地址:端口/comments，参数为 title、artist、duration 和可选 album；开启鉴权时按文档携带令牌。确认返回实际评论及 source。有 nextCursor 时携带它和 page=2 获取第二页，确认来源不变。缺参数时的 400 只说明入口可达；空列表如实报告，结合日志检查曲目或上游。
+5. 优先使用我提供的曲目；没有时自行用少量搜索找到一首有评论的可用曲目，取得真实歌名、艺人和秒数时长，再请求 http://机器地址:端口/comments，参数为 title、artist、duration 和可选 album；开启鉴权时按文档携带令牌。确认返回实际评论及 source。有 nextCursor 时携带它和 page=2 获取第二页，确认来源不变。缺参数时的 400 只说明入口可达；空列表如实报告，结合日志检查曲目或上游。
 6. 我要求外网和域名时，再按 docs/domains.md 配置反向代理与 HTTPS，并从实际访问网络复测。只需要局域网时使用局域网地址。
 最后汇报配置文件位置、主接口地址、各上游连接方式、验证结果、更新与回退命令，以及哪些没有完成。
 ```
@@ -57,20 +60,23 @@
 
 ```text
 请帮我把歌曲评论接口部署到 Cloudflare Workers，并准备 api-enhanced、QQ 和酷狗三个独立上游。Worker 负责评论匹配，通过 HTTP 访问上游。
+项目仓库：https://github.com/fhwangyinan/review-api
 
-先问我，不要自己猜：
-1. 项目或 fork 的 Git 仓库地址是什么？如果已有本地仓库，先列出其远程地址让我核对。
-2. 使用哪个 Cloudflare 账号，Worker 叫什么名字？已有 Worker 是更新还是新建？我希望通过 Git 自动部署还是 Wrangler CLI 部署？
-3. 三个上游有哪些已经部署，根地址分别是什么？没有的要部署到 Vercel 还是 Docker 服务器？问清相应账号或服务器，不能把“上游尚未部署”当作已经完成。
-4. 要不要自定义域名？需要时问清子域名、所属 Cloudflare Zone、DNS 操作权限和该主机名现有用途。
-5. 要不要访问鉴权？已有部署是否需要保留原凭据和 CURSOR_SECRET？
-6. 用哪首歌验证？请我提供歌名、艺人、秒数时长和可选专辑名。
-已知信息先列出来；缺失项主动问我，等答复后再做依赖这些信息的操作。需要平台登录、仓库授权或手动操作时告诉我具体步骤，完成后继续。
+执行方式：
+- 先检查当前仓库、已授权的 Cloudflare/GitHub/Vercel 连接和现有部署；没有本项目源码时拉取上述仓库。需要自己的 Git 仓库时，优先复用已有 fork，能通过已授权工具创建 fork 就直接完成。
+- 目标账号明确时直接部署，默认 Worker 名称 music-review-api。优先使用可用的 Git 自动部署；只有 CLI 可用时使用 Wrangler。已有本项目 Worker 时更新该部署，保留原鉴权和签名密钥。
+- 优先复用兼容上游；缺失上游可部署到已授权且团队明确的 Vercel，或已知可用的 Docker 服务器。把上游部署和地址配置一起完成。新建服务使用下面默认值，域名按我已提供的需求配置。
+
+只有以下信息确实缺失时才问我：
+1. 没有可用授权，或多个 Cloudflare 账号/已有 Worker 无法确定目标时，询问目标并引导完成登录。
+2. 上游尚未部署，且没有明确可用的 Vercel 团队或 Docker 服务器时，询问要部署到哪里及缺少的访问方式。
+3. 我要求自定义域名或特定鉴权，但缺少域名、DNS 权限或必要设置；或现有 Worker/DNS 用途不明，继续操作会影响其他服务时，询问缺失信息或处理方式。
+把当前阶段必要的问题合并询问，只暂停依赖这些答案的步骤，其他工作继续完成。不要重复询问仓库地址、文档已有默认值或能够自行读取的信息。
 
 请遵守：
 - 平台令牌、密码和签名密钥使用已授权工具或 Secret 配置，不打印到对话，也不提交到仓库。
 - 每个上游独立部署。评论 Worker 的 URL 和上游 URL 分别配置，保留已有其他 Worker 与域名记录。
-- 部署前说明目标账号、Worker 和变更范围；覆盖已有配置或调整 DNS 前先展示脱敏后的改动。
+- 目标明确的创建、配置、部署和验证直接执行；更新已有部署时先备份，涉及用途不明的覆盖或 DNS 冲突时再问我。
 
 步骤：
 1. 阅读 AGENTS.md、docs/workers.md、docs/upstream.md、docs/sources.md 和 docs/configuration.md，核对仓库当前的 Node.js 要求及 wrangler.jsonc。默认入口为 src/worker.ts，默认名称为 music-review-api；更名时同步配置。
@@ -85,7 +91,7 @@
    REVIEW_API_MAP_EMOJI=true
    用已验证地址替换占位符。上游不能填写 localhost、NAS 局域网地址或 Docker 服务名。变量配置在运行时 Variables and Secrets，保存并部署，不能只写进构建变量。需要鉴权时配置 API_USERNAME / API_PASSWORD；需要自定义 CURSOR_SECRET 时使用稳定的非空值，并作为 Secret 保存。
 4. 按选择的方式部署：Git 集成根目录为仓库根目录，构建命令 npm ci && npm run check，部署命令 npm run deploy；CLI 方式先完成目标账号授权，再安装依赖、运行 npm run check 和 npm run deploy。按 docs/workers.md 安排首次创建 Worker、变量配置和正式部署，确认最终部署包含运行时变量。
-5. 等待部署成功，用我给的曲目请求 https://Worker地址/comments，传 title、artist、duration 和可选 album；需要鉴权时按 docs/api.md 携带令牌。确认有实际评论及 source；有 nextCursor 时验证第二页来源相同。分别检查 Worker 与上游日志，不能把入口 400 或合法空列表当作已经取得评论。
+5. 等待部署成功，优先用我提供的曲目；没有时自行少量检索并读取一首有评论曲目的真实歌名、艺人和秒数时长，再请求 https://Worker地址/comments，传 title、artist、duration 和可选 album；需要鉴权时按 docs/api.md 携带令牌。确认有实际评论及 source；有 nextCursor 时验证第二页来源相同。分别检查 Worker 与上游日志，不能把入口 400 或合法空列表当作已经取得评论。
 6. 需要域名时，先核对现有 DNS，再用 Worker Custom Domain 绑定指定子域名，等待 HTTPS 就绪后复测 /comments。按 docs/domains.md 操作，并保留原访问入口用于排错。
 最后汇报 Worker 和三个上游的地址、运行时变量配置位置、验证结果、Git/CLI 更新与回退方法，以及哪些步骤没能完成。
 ```
@@ -99,26 +105,29 @@
 
 ```text
 请帮我在 Vercel 部署歌曲评论接口及 api-enhanced、QQ、酷狗三个独立上游。已有兼容上游可以复用；全部新建时需要四个项目。
+项目仓库：https://github.com/fhwangyinan/review-api
 
-先问我，不要自己猜：
-1. 项目或 fork 的 Git 仓库地址是什么？当前目录有仓库时，先列出其远程地址让我核对。
-2. 使用哪个 Vercel 账号或团队？主服务和三个上游分别用什么项目名，哪些复用已有项目，哪些新建？
-3. 已有上游的类型和生产根地址分别是什么？缺失的是否都部署到这个 Vercel 团队？
-4. 只需要 Production，还是 Preview 也要能查询？要不要自定义域名，需要时问清子域名和 DNS 管理方式。
-5. 要不要访问鉴权？更新已有项目时是否保留原凭据和 CURSOR_SECRET？
-6. 用哪首歌验收？请我给出歌名、艺人、秒数时长和可选专辑名。
-已回答的先列为已知项；缺失信息主动问我，收到答复后再执行相关步骤。需要登录、授权 Git 仓库或操作 DNS 时给出明确步骤，等我完成后继续。
+执行方式：
+- 先检查当前仓库、已授权的 GitHub/Vercel 连接和已有项目；没有本项目源码时拉取上述仓库。Git 部署需要自己的仓库时优先复用 fork，能通过已授权工具创建 fork 就直接完成。
+- 账号/团队明确时直接部署到 Production。已有本项目主服务与兼容上游优先复用并保留原变量；新建时可使用 music-review-api、review-api-upstream、review-qq-upstream、review-kugou-upstream 作为四个项目的名称，遇到重名先检查归属和用途。
+- 默认完成主服务和缺失上游的部署、配置及验证；使用下方环境变量默认值。Preview 和自定义域名按我已提出的需求配置。
+
+只有以下信息确实缺失时才问我：
+1. 没有可用授权，或多个 Vercel 账号/团队无法判断目标时，询问目标并引导完成登录或仓库授权。
+2. 现有同名项目或上游的用途不明，继续操作可能覆盖其他服务时，询问是否复用或另建。
+3. 我要求复用特定上游、配置自定义域名、Preview 查询或特定鉴权，但工具和现有配置中缺少必要信息时，询问缺失的地址、DNS 权限或环境设置。
+把当前阶段必要的问题合并询问，只暂停依赖这些答案的步骤，其他工作继续完成。不要为新建项目名称、仓库地址或已有默认配置逐项等待我确认。
 
 请遵守：
 - 密码、令牌和签名密钥保存在平台环境变量中，不打印到对话，也不提交到仓库。
-- 创建或更新前核对账号/团队、项目和部署环境；修改已有项目或 DNS 前先展示脱敏后的改动范围。
+- 核对账号/团队、项目和部署环境后，直接完成创建、配置、部署及验证；涉及用途不明的项目覆盖或 DNS 冲突时再问我。
 - 主服务和上游保持独立，先拿到上游生产地址，再配置评论服务；保留已有配置以便回退。
 
 步骤：
 1. 阅读 AGENTS.md、docs/vercel.md、docs/upstream.md、docs/sources.md 和 docs/configuration.md。核对仓库的 vercel.json、api/package.json 以及两个 upstreams 子目录配置。
 2. 先部署或验证上游。api-enhanced 使用 docs/upstream.md 链接的官方 Vercel 部署方式；QQ 项目导入本仓库，Root Directory 填 upstreams/qq；酷狗填 upstreams/kugou。Node.js 和安装命令按对应目录配置。等上游就绪，确认生产 URL 返回接口 JSON，评论服务可以访问。
 3. 主服务导入本仓库，Root Directory 留空或填 .，Framework Preset 选 Other。按当前配置使用 Node.js 22、Install Command 为 npm ci、Build Command 为 npm run build、Output Directory 为 public，函数入口为 api/index.mjs；仓库配置有更新时以仓库为准。
-4. 给主服务配置以下环境变量，至少覆盖 Production；我要求预览查询时也配置 Preview：
+4. 给主服务配置以下环境变量，至少覆盖 Production；需要预览查询时也配置 Preview：
    WYY_API_BASE_URL=<实际 api-enhanced 生产根地址>
    QQ_API_BASE_URL=<实际 QQ 上游生产根地址>
    KUGOU_API_BASE_URL=<实际酷狗上游生产根地址>
@@ -127,7 +136,7 @@
    REVIEW_API_PREFETCH=true
    REVIEW_API_MAP_EMOJI=true
    用已验证的根地址替换占位符，保留必要路径前缀；不要填主服务自己的 URL 或接口路径。鉴权使用 API_USERNAME / API_PASSWORD，可选 CURSOR_SECRET 使用稳定的非空值。变量变更后重新部署相应项目。
-5. 等主服务部署为 Ready，核对部署提交和目标环境。用我给的曲目请求 https://主服务地址/comments，参数为 title、artist、duration 和可选 album；开启鉴权时按 docs/api.md 携带令牌。确认有实际评论及 source，有 nextCursor 时验证第二页来源不变。遇到保护页面、HTML、空列表或超时，分别检查主服务和上游日志，并说明实际验证到哪一步。
+5. 等主服务部署为 Ready，核对部署提交和目标环境。优先用我提供的曲目；没有时自行少量检索并读取一首有评论曲目的真实歌名、艺人和秒数时长，再请求 https://主服务地址/comments，参数为 title、artist、duration 和可选 album；开启鉴权时按 docs/api.md 携带令牌。确认有实际评论及 source，有 nextCursor 时验证第二页来源不变。遇到保护页面、HTML、空列表或超时，分别检查主服务和上游日志，并说明实际验证到哪一步。
 6. 需要域名时，在主服务项目添加指定域名，按该项目面板给出的 DNS 记录配置；等待验证和 HTTPS 就绪后复测。DNS 托管在 Cloudflare 时按 docs/domains.md 使用适合 Vercel 的接入方式，保留其他记录。
 最后汇报四个服务的项目与地址、Production/Preview 变量对应关系、实际查询和分页结果、各项目更新与回退方法，以及哪些没能完成。
 ```
