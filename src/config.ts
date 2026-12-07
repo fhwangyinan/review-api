@@ -1,5 +1,11 @@
 import type { ReviewApiOptions } from "./service.js";
 import type { CommentSource } from "./source-router.js";
+import {
+  defaultTimeouts,
+  resolveTimeouts,
+  timeoutVariables,
+  type Timeouts,
+} from "./timeouts.js";
 export interface Env {
   WYY_API_BASE_URL?: string;
   API_USERNAME?: string;
@@ -10,6 +16,9 @@ export interface Env {
   REVIEW_API_SOURCE_ORDER?: string;
   REVIEW_API_PREFETCH?: string;
   REVIEW_API_MIN_COMMENTS?: string;
+  REVIEW_API_REQUEST_TIMEOUT_MS?: string;
+  REVIEW_API_SOURCE_TIMEOUT_MS?: string;
+  REVIEW_API_TOTAL_TIMEOUT_MS?: string;
   REVIEW_API_LOG_LEVEL?: string;
   REVIEW_API_LOG_FORMAT?: string;
   REVIEW_API_LOG_QUERY?: string;
@@ -17,6 +26,13 @@ export interface Env {
   KUGOU_API_BASE_URL?: string;
 }
 export function optionsFromEnv(env: Env): ReviewApiOptions {
+  const timeouts: Partial<Timeouts> = {};
+  for (const key of Object.keys(defaultTimeouts) as (keyof Timeouts)[]) {
+    const variable = timeoutVariables[key];
+    const raw = env[variable]?.trim();
+    if (raw && !/^\d+$/.test(raw)) throw new TypeError(`Invalid ${variable}`);
+    if (raw) timeouts[key] = Number(raw);
+  }
   const rawMinimum = env.REVIEW_API_MIN_COMMENTS?.trim();
   if (rawMinimum && !/^\d+$/.test(rawMinimum))
     throw new TypeError("Invalid REVIEW_API_MIN_COMMENTS");
@@ -24,6 +40,7 @@ export function optionsFromEnv(env: Env): ReviewApiOptions {
   if (!Number.isSafeInteger(minComments) || minComments < 0)
     throw new TypeError("Invalid REVIEW_API_MIN_COMMENTS");
   return {
+    ...resolveTimeouts(timeouts),
     minComments,
     upstream: env.WYY_API_BASE_URL?.trim() || undefined,
     username: env.API_USERNAME ?? "",

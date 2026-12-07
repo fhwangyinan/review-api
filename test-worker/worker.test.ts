@@ -13,6 +13,44 @@ const sample = {
   dt: 259013,
 };
 test(
+  "workerd applies runtime timeout variables to a slow upstream",
+  { timeout: 15000 },
+  async () => {
+    const mf = new Miniflare(
+      convertV4MiniflareOptions({
+        modules: true,
+        scriptPath: ".worker-build/worker.js",
+        compatibilityDate: "2026-12-03",
+        bindings: {
+          WYY_API_BASE_URL: "https://upstream.test",
+          REVIEW_API_REQUEST_TIMEOUT_MS: "1000",
+          REVIEW_API_SOURCE_TIMEOUT_MS: "1000",
+          REVIEW_API_TOTAL_TIMEOUT_MS: "40",
+          REVIEW_API_LOG_LEVEL: "silent",
+        },
+        outboundService: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          return new MfResponse(
+            JSON.stringify({ code: 200, result: { songs: [sample] } }),
+          );
+        },
+      }),
+    );
+    try {
+      const response = await mf.dispatchFetch(
+        "https://review.test/comments?title=Signal&artist=Artist",
+      );
+      assert.equal(response.status, 504);
+      assert.equal(
+        ((await response.json()) as any).error,
+        "Comment request deadline exceeded",
+      );
+    } finally {
+      await mf.dispose();
+    }
+  },
+);
+test(
   "workerd uses api-enhanced for aliases, emoji and signed pagination after restart",
   { timeout: 20000 },
   async () => {

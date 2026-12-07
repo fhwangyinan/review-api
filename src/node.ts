@@ -107,6 +107,9 @@ server.listen(port, "0.0.0.0", () =>
     port: (server.address() as { port: number }).port,
     sourceOrder: options.sourceOrder ?? ["netease"],
     minComments: options.minComments,
+    requestTimeoutMs: options.requestTimeoutMs,
+    sourceTimeoutMs: options.sourceTimeoutMs,
+    totalTimeoutMs: options.totalTimeoutMs,
   }),
 );
 for (const signal of ["SIGTERM", "SIGINT"] as const)

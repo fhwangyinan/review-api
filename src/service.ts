@@ -13,6 +13,7 @@ import { isMap } from "./names.js";
 import { mapCommentEmoji, mapCommentListEmoji } from "./emoji.js";
 import { ProviderTransport } from "./providers.js";
 import { SourceRouter, type CommentSource } from "./source-router.js";
+import { resolveTimeouts, type Timeouts } from "./timeouts.js";
 import {
   ApiEnhancedTransport,
   Deadline,
@@ -21,7 +22,7 @@ import {
   type Transport,
   type UpstreamResponse,
 } from "./transport.js";
-export interface ReviewApiOptions {
+export interface ReviewApiOptions extends Partial<Timeouts> {
   upstream?: string;
   username?: string;
   password?: string;
@@ -77,14 +78,21 @@ export class ReviewApi {
   readonly lookup: SongLookup;
   private readonly pendingPages = new Map<
     string,
-    { work: Promise<UpstreamResponse>; ownerRequestId: string | undefined }
+    {
+      work: Promise<UpstreamResponse>;
+      ownerRequestId: string | undefined;
+      controller: AbortController;
+      users: number;
+    }
   >();
   private readonly cursorSecret?: string;
   private readonly log: (message: string) => void;
   private readonly router?: SourceRouter;
   private readonly opaqueCursor: boolean;
   private readonly logger?: Logger;
+  private readonly timeouts: Timeouts;
   constructor(options: ReviewApiOptions = {}) {
+    this.timeouts = resolveTimeouts(options);
     const minComments = options.minComments ?? 100;
     if (!Number.isSafeInteger(minComments) || minComments < 0)
       throw new TypeError("Invalid REVIEW_API_MIN_COMMENTS");
@@ -108,7 +116,7 @@ export class ReviewApi {
       aliases,
       this.log,
       this.transport instanceof ProviderTransport ? 3 : 12,
-      this.transport instanceof ProviderTransport ? 4500 : 2200,
+      this.timeouts.requestTimeoutMs,
     );
     if (options.sourceOrder) {
       const endpoints = {
@@ -126,12 +134,15 @@ export class ReviewApi {
             return {
               endpoint,
               fetch: (request, onRecovery) =>
-                new URL(request.url).pathname === "/comments"
-                  ? this.comments(request, onRecovery)
-                  : this.legacy(request),
+                this.runSource(request, (scoped) =>
+                  new URL(request.url).pathname === "/comments"
+                    ? this.comments(scoped, onRecovery)
+                    : this.legacy(scoped),
+                ),
               prefetch: (request, signal) => this.prefetch(request, signal),
             };
           const child = new ReviewApi({
+            ...this.timeouts,
             upstream: endpoint,
             mapEmoji: this.mapEmoji,
             cursorSecret:
@@ -166,6 +177,7 @@ export class ReviewApi {
         this.log,
         options.prefetch ?? true,
         minComments,
+        this.timeouts.totalTimeoutMs,
       );
     }
   }
@@ -182,8 +194,55 @@ export class ReviewApi {
         : this.transport instanceof ProviderTransport
           ? this.transport.source
           : "netease",
-      () => this.fetchInternal(request, onRecovery, countThreshold),
+      () =>
+        this.router
+          ? this.fetchInternal(request, onRecovery, countThreshold)
+          : this.runSource(request, (scoped) =>
+              this.fetchInternal(scoped, onRecovery, countThreshold),
+            ),
     );
+  }
+  private async runSource(
+    request: Request,
+    work: (request: Request) => Promise<Response>,
+  ): Promise<Response> {
+    const timeoutMs = Math.min(
+      this.timeouts.sourceTimeoutMs,
+      this.timeouts.totalTimeoutMs,
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new DeadlineError()),
+      timeoutMs,
+    );
+    const signal = AbortSignal.any([request.signal, controller.signal]);
+    try {
+      return await within(
+        work(new Request(request, { signal })),
+        timeoutMs,
+        signal,
+      );
+    } catch (error) {
+      if (
+        request.signal.aborted &&
+        !(request.signal.reason instanceof DeadlineError)
+      )
+        return jsonResponse(499, { error: "Request cancelled" });
+      if (
+        controller.signal.aborted ||
+        error instanceof DeadlineError ||
+        isTimeout(error)
+      ) {
+        diagnostic("warn", "query.timeout", { scope: "source", timeoutMs });
+        return jsonResponse(504, {
+          error: "Comment request deadline exceeded",
+        });
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
   }
   private async fetchInternal(
     request: Request,
@@ -320,14 +379,23 @@ export class ReviewApi {
         ownerRequestId: existing.ownerRequestId,
       });
     if (!work) {
+      const controller = new AbortController();
       work = (async () => {
         try {
           return await this.transport.request(
             "/comment/new",
             params,
-            AbortSignal.timeout(
-              Math.max(1, Math.ceil(Math.min(remaining, 5000))),
-            ),
+            AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(
+                Math.max(
+                  1,
+                  Math.ceil(
+                    Math.min(remaining, this.timeouts.requestTimeoutMs),
+                  ),
+                ),
+              ),
+            ]),
           );
         } catch (error) {
           return {
@@ -335,12 +403,22 @@ export class ReviewApi {
             body: null,
           };
         }
-      })().finally(() => this.pendingPages.delete(key));
-      this.pendingPages.set(key, { work, ownerRequestId: requestId() });
+      })().finally(() => {
+        if (this.pendingPages.get(key)?.work === work)
+          this.pendingPages.delete(key);
+      });
+      this.pendingPages.set(key, {
+        work,
+        ownerRequestId: requestId(),
+        controller,
+        users: 0,
+      });
     }
+    const entry = this.pendingPages.get(key)!;
+    entry.users++;
     try {
       const started = performance.now();
-      const response = await within(work, remaining);
+      const response = await within(work, remaining, elapsed.signal);
       diagnostic(response.code >= 400 ? "warn" : "debug", "comments.page", {
         trackId: Number(params.id),
         status: response.code,
@@ -351,6 +429,11 @@ export class ReviewApi {
       return response;
     } catch {
       return { code: 504, body: null };
+    } finally {
+      if (--entry.users === 0 && this.pendingPages.get(key) === entry) {
+        this.pendingPages.delete(key);
+        entry.controller.abort();
+      }
     }
   }
   /** At most one ordinary search and one confident comment page, using the existing raw-response cache. */
@@ -364,7 +447,14 @@ export class ReviewApi {
       duration: Number.isFinite(raw) && raw > 0 ? raw : null,
     };
     if (!query.title || signal.aborted) return;
-    const elapsed = new Deadline(5000, signal);
+    const elapsed = new Deadline(
+      Math.min(
+        5000,
+        this.timeouts.sourceTimeoutMs,
+        this.timeouts.totalTimeoutMs,
+      ),
+      signal,
+    );
     const id = await this.lookup.prime(query, elapsed);
     if (id === null || elapsed.expired) return;
     const limit = Math.max(
@@ -382,7 +472,14 @@ export class ReviewApi {
       },
       AbortSignal.any([
         signal,
-        AbortSignal.timeout(Math.max(1, Math.ceil(elapsed.remaining))),
+        AbortSignal.timeout(
+          Math.max(
+            1,
+            Math.ceil(
+              Math.min(elapsed.remaining, this.timeouts.requestTimeoutMs),
+            ),
+          ),
+        ),
       ]),
     );
   }
@@ -426,7 +523,10 @@ export class ReviewApi {
       return jsonResponse(400, {
         error: "Invalid cursor. Reload the first page.",
       });
-    const elapsed = new Deadline();
+    const elapsed = new Deadline(
+      Math.min(this.timeouts.sourceTimeoutMs, this.timeouts.totalTimeoutMs),
+      request.signal,
+    );
     try {
       let songId =
         pageCursor?.id ??
@@ -581,7 +681,16 @@ export class ReviewApi {
           AbortSignal.any([
             request.signal,
             AbortSignal.timeout(
-              Math.max(1, Math.ceil(Math.min(2000, elapsed.remaining))),
+              Math.max(
+                1,
+                Math.ceil(
+                  Math.min(
+                    2000,
+                    elapsed.remaining,
+                    this.timeouts.requestTimeoutMs,
+                  ),
+                ),
+              ),
             ),
           ]),
         );
@@ -621,7 +730,10 @@ export class ReviewApi {
     const response = await this.transport.request(
       "/search",
       { keywords: artist ? `${song}/${artist}` : song },
-      AbortSignal.timeout(30000),
+      AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(this.timeouts.requestTimeoutMs),
+      ]),
     );
     const rows =
       isMap(response.body) &&
@@ -663,7 +775,10 @@ export class ReviewApi {
     const page = await this.transport.request(
       "/comment/music",
       { id: String(selected.id), limit: "1" },
-      AbortSignal.timeout(30000),
+      AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(this.timeouts.requestTimeoutMs),
+      ]),
     );
     const data = page.body;
     const list =

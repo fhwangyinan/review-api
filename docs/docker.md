@@ -63,6 +63,10 @@ REVIEW_API_MAP_EMOJI=true
 REVIEW_API_SOURCE_ORDER=netease,qq,kugou
 REVIEW_API_PREFETCH=true
 REVIEW_API_MIN_COMMENTS=100
+
+REVIEW_API_REQUEST_TIMEOUT_MS=5000
+REVIEW_API_SOURCE_TIMEOUT_MS=12000
+REVIEW_API_TOTAL_TIMEOUT_MS=30000
 ```
 
 | 设置                         | 效果                                      |
@@ -194,7 +198,7 @@ docker system df
 
 ## 域名和反向代理
 
-同一容器网络的反向代理可使用 `http://review-api:8383`，宿主机上的代理使用已映射端口。保留路径、查询参数和 `Authorization` 请求头，多来源模式最坏情况下可接近三十秒，代理和客户端超时需覆盖这一预算及传输时间。
+同一容器网络的反向代理可使用 `http://review-api:8383`，宿主机上的代理使用已映射端口。保留路径、查询参数和 `Authorization` 请求头，完整查询默认最多三十秒，代理和客户端超时需覆盖这一预算及传输时间。三个超时变量可在 `.env` 调整，见 [三层超时](configuration.md#三层超时)。
 
 只有一个提供 JSON 的 HTTP 接口，无需配置静态网页目录。局域网能访问后，再检查域名、代理和外部网络。浏览器跨域接入的请求头要求见 [接口文档](api.md#鉴权)，常见问题见 [排错指南](troubleshooting.md)。
 

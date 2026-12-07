@@ -196,6 +196,8 @@ curl -G 'http://localhost:8383/comments' \
 
 修改 `.env` 后执行 `docker compose up -d`。上表使用 Compose 输入变量名；Workers、Vercel 和 Node.js 的配置位置及运行时变量名见 [配置参考](docs/configuration.md)。
 
+所有来源默认使用单次请求 5 秒、单个来源 12 秒、完整查询 30 秒的超时上限。三个参数均可通过环境变量配置，详见 [三层超时](docs/configuration.md#三层超时)。查到满足条件的评论会立即返回，总预算耗尽时保留已取得的可用评论。
+
 日志默认使用 `info`；需要候选评分和上游耗时时设置 `REVIEW_API_LOG_LEVEL=debug`。新版 Docker 模板将主服务文件日志保存到独立卷，默认保留 7 天，可通过 `REVIEW_API_LOG_RETENTION_DAYS` 调整。查看、导出及云端差异见 [日志与保留](docs/logging.md)。
 
 ## 更新

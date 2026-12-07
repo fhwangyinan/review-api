@@ -29,6 +29,7 @@ import {
   type SongQuery,
 } from "./track.js";
 import { Matcher, type Candidate } from "./matcher.js";
+import { defaultTimeouts } from "./timeouts.js";
 import {
   Deadline,
   DeadlineError,
@@ -57,6 +58,8 @@ export class SongLookup {
       ownerRequestId: string | undefined;
       recovering: boolean;
       listeners: Set<() => void>;
+      controller: AbortController;
+      users: number;
     }
   >();
   private commentCounts = new Map<number, { value: Count; expires: number }>();
@@ -69,7 +72,7 @@ export class SongLookup {
     readonly aliases = new SongAliases(),
     readonly log: (message: string) => void = () => {},
     readonly commentProbeLimit = 12,
-    readonly requestTimeoutMs = 2200,
+    readonly requestTimeoutMs: number = defaultTimeouts.requestTimeoutMs,
   ) {}
   async find(
     query: SongQuery,
@@ -92,20 +95,30 @@ export class SongLookup {
         ownerRequestId: requestId(),
         recovering: false,
         listeners: new Set<() => void>(),
+        controller: new AbortController(),
+        users: 0,
       };
+      const sharedDeadline = new Deadline(
+        deadline.remaining,
+        next.controller.signal,
+      );
       next.work = Promise.resolve()
         .then(() =>
-          this.findUncached(query, emptySource, deadline, () => {
+          this.findUncached(query, emptySource, sharedDeadline, () => {
             if (next.recovering) return;
             next.recovering = true;
             for (const notify of next.listeners) notify();
           }),
         )
         .then((id) => {
-          if (id !== null) remember(this.cache, key, id, 15 * 60000, 128);
+          if (id !== null && !sharedDeadline.expired)
+            remember(this.cache, key, id, 15 * 60000, 128);
           return id;
         })
-        .finally(() => this.pending.delete(pendingKey));
+        .finally(() => {
+          if (this.pending.get(pendingKey) === next)
+            this.pending.delete(pendingKey);
+        });
       entry = next;
       this.pending.set(pendingKey, entry);
     } else
@@ -113,14 +126,19 @@ export class SongLookup {
         ownerRequestId: entry.ownerRequestId,
       });
     const notify = onRecovery ? bindLogContext(onRecovery) : undefined;
+    entry.users++;
     if (notify) {
       entry.listeners.add(notify);
       if (entry.recovering) notify();
     }
     try {
-      return await within(entry.work, deadline.remaining);
+      return await within(entry.work, deadline.remaining, deadline.signal);
     } finally {
       if (notify) entry.listeners.delete(notify);
+      if (--entry.users === 0 && this.pending.get(pendingKey) === entry) {
+        this.pending.delete(pendingKey);
+        entry.controller.abort();
+      }
     }
   }
   tracks(songs: unknown): Track[] {

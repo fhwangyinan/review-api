@@ -6,6 +6,8 @@ import {
 } from "./logging.js";
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { Deadline, DeadlineError, within } from "./transport.js";
+import { defaultTimeouts, resolveTimeouts } from "./timeouts.js";
 
 export type CommentSource = "netease" | "qq" | "kugou";
 interface Backend {
@@ -33,7 +35,9 @@ export class SourceRouter {
     private readonly log: (message: string) => void,
     private readonly prefetchEnabled = true,
     readonly minComments = 100,
+    readonly totalTimeoutMs: number = defaultTimeouts.totalTimeoutMs,
   ) {
+    resolveTimeouts({ totalTimeoutMs });
     if (
       !order.length ||
       new Set(order).size !== order.length ||
@@ -86,6 +90,28 @@ export class SourceRouter {
     }
   }
   async fetch(request: Request): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new DeadlineError()),
+      this.totalTimeoutMs,
+    );
+    const signal = AbortSignal.any([request.signal, controller.signal]);
+    try {
+      return await this.fetchWithin(
+        new Request(request, { signal }),
+        new Deadline(this.totalTimeoutMs, signal),
+        request.signal,
+      );
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+  private async fetchWithin(
+    request: Request,
+    elapsed: Deadline,
+    clientSignal: AbortSignal,
+  ): Promise<Response> {
     const url = new URL(request.url),
       legacy = url.pathname === "/";
     if (
@@ -103,6 +129,7 @@ export class SourceRouter {
     )
       return json(400, { error: "Invalid page or cursor" });
     let selected: CommentSource | undefined, inner: string | undefined;
+    let exhausted = false;
     if (!legacy && page > 1) {
       const parsed = cursor ? this.read(cursor, url, page) : null;
       if (parsed) {
@@ -271,35 +298,51 @@ export class SourceRouter {
           this.log("Comment source: kugou latest sorting unavailable");
           continue;
         }
-        if (request.signal.aborted)
+        if (clientSignal.aborted)
           return json(499, { error: "Request cancelled" });
+        if (elapsed.expired) break;
         let response: Response;
         const sourceStarted = performance.now();
         try {
-          response = await withLogContext(
-            { source, phase: "query" },
-            async () => {
+          response = await within(
+            withLogContext({ source, phase: "query" }, async () => {
               diagnostic("debug", "source.started", {
                 minComments: this.minComments,
               });
               return this.backends
                 .get(source)!
                 .fetch(requestFor(source), () => prefetchNext(source));
-            },
+            }),
+            elapsed.remaining,
+            request.signal,
           );
         } catch (error) {
+          exhausted = error instanceof DeadlineError || elapsed.expired;
           diagnostic("warn", "source.failed", {
             targetSource: source,
             ...errorFields(error),
           });
-          response = json(502, { error: "Comment source request failed" });
+          response = json(exhausted ? 504 : 502, {
+            error: "Comment source request failed",
+          });
         }
-        if (request.signal.aborted)
+        if (clientSignal.aborted)
           return json(499, { error: "Request cancelled" });
-        const body = await response
-          .clone()
-          .json()
-          .catch(() => null);
+        if (exhausted || elapsed.expired) break;
+        const body = await within(
+          response
+            .clone()
+            .json()
+            .catch(() => null),
+          elapsed.remaining,
+          request.signal,
+        ).catch((error) => {
+          exhausted = error instanceof DeadlineError || elapsed.expired;
+          return null;
+        });
+        if (clientSignal.aborted)
+          return json(499, { error: "Request cancelled" });
+        if (exhausted || elapsed.expired) break;
         if (response.status === 400 || response.status === 403) return response;
         if (!response.ok || !body || !Array.isArray(body.comments)) {
           const failure = response.ok
@@ -362,14 +405,23 @@ export class SourceRouter {
           `Comment source: ${source} below minimum count=${count} minimum=${this.minComments}`,
         );
       }
+      const timedOut = exhausted || elapsed.expired;
+      if (timedOut)
+        diagnostic("warn", "query.timeout", {
+          scope: "total",
+          timeoutMs: this.totalTimeoutMs,
+        });
       if (best) {
         diagnostic("info", "source.best_available", {
           selectedSource: best.source,
           count: best.count,
           minComments: this.minComments,
-          partialFailure: !!error,
+          partialFailure: !!error || timedOut,
         });
         return reply(best.source, best.status, best.body, best.count);
+      }
+      if (timedOut) {
+        return json(504, { error: "Comment request deadline exceeded" });
       }
       // An empty source cannot prove that a failed source has no comments.
       if (error) return error;

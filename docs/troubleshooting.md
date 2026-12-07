@@ -56,7 +56,7 @@ curl -G 'http://你的上游地址:3000/search' \
 
 ## HTTP 504 或 Workers 资源超限
 
-现代接口的搜索、目录回退和评论取数共享十秒预算。网络慢、上游风控或冷缓存补查都可能耗尽预算。重复请求成功不等于第一次请求没有问题，应结合日志和部署地域检查。
+默认单次上游请求最多 5 秒，单个来源的搜索、目录回退和评论取数共享 12 秒预算，整个查询共享 30 秒总预算。网络慢、冷启动、上游风控或冷缓存补查都可能耗尽预算。按需设置 `REVIEW_API_REQUEST_TIMEOUT_MS`、`REVIEW_API_SOURCE_TIMEOUT_MS`、`REVIEW_API_TOTAL_TIMEOUT_MS`，见 [三层超时](configuration.md#三层超时)。重复请求成功不等于第一次请求没有问题，应结合日志和部署地域检查。
 
 Workers CPU/子请求超限与上游网络超时不同，前者可能由平台终止执行。查看 Metrics、运行日志和 [官方额度](https://developers.cloudflare.com/workers/platform/limits/)。本地 workerd 或 Node.js 测试成功不保证线上免费计划的所有复杂查询都不会超限。
 

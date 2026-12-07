@@ -1,5 +1,6 @@
 import { diagnostic, errorFields, requestId } from "./logging.js";
 import { UpstreamCache } from "./upstream-cache.js";
+import { defaultTimeouts } from "./timeouts.js";
 
 export interface UpstreamResponse {
   code: number;
@@ -21,7 +22,7 @@ export class DeadlineError extends Error {
 export class Deadline {
   readonly end: number;
   constructor(
-    milliseconds = 10000,
+    milliseconds: number = defaultTimeouts.sourceTimeoutMs,
     readonly signal?: AbortSignal,
   ) {
     this.end = performance.now() + milliseconds;
@@ -36,18 +37,28 @@ export class Deadline {
 export async function within<T>(
   work: Promise<T>,
   milliseconds: number,
+  signal?: AbortSignal,
 ): Promise<T> {
-  if (milliseconds <= 0) throw new DeadlineError();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
   try {
     return await Promise.race([
-      work,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new DeadlineError()), milliseconds);
+        abort = () => reject(signal?.reason);
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) abort();
+        else if (milliseconds <= 0) reject(new DeadlineError());
+        else
+          timer = setTimeout(
+            () => reject(new DeadlineError()),
+            Math.ceil(milliseconds),
+          );
       }),
+      work,
     ]);
   } finally {
     clearTimeout(timer);
+    if (abort) signal?.removeEventListener("abort", abort);
   }
 }
 export class ApiEnhancedTransport implements Transport {

@@ -12,3 +12,8 @@ WYY_API_BASE_URL=https://your-api-enhanced.example.com
 REVIEW_API_LOG_LEVEL=info
 REVIEW_API_LOG_FORMAT=json
 REVIEW_API_LOG_QUERY=true
+
+# Timeouts in milliseconds: one upstream request, one source, the whole query.
+REVIEW_API_REQUEST_TIMEOUT_MS=5000
+REVIEW_API_SOURCE_TIMEOUT_MS=12000
+REVIEW_API_TOTAL_TIMEOUT_MS=30000

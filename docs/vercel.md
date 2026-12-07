@@ -47,6 +47,9 @@
 | `WYY_API_BASE_URL`             | **是**   | 第一步得到的上游根地址，例如 `https://api.example.com` |
 | `API_USERNAME`、`API_PASSWORD` | 否       | 访问令牌输入，默认都为空                               |
 | `REVIEW_API_MAP_EMOJI`         | 否       | 默认开启；`false` 关闭表情映射                         |
+| `REVIEW_API_REQUEST_TIMEOUT_MS` | 否 | 单次上游请求上限，默认 `5000` 毫秒 |
+| `REVIEW_API_SOURCE_TIMEOUT_MS` | 否 | 单个来源累计预算，默认 `12000` 毫秒 |
+| `REVIEW_API_TOTAL_TIMEOUT_MS` | 否 | 完整查询累计预算，默认 `30000` 毫秒 |
 | `CURSOR_SECRET`                | 否       | 非空、稳定的分页签名密钥，多实例使用相同值             |
 | `SONG_ALIASES_JSON`            | 否       | 自定义曲目别名 JSON 文本                               |
 
@@ -119,7 +122,7 @@ Vercel 不推荐在其部署前叠加其他反向代理，原因和要求见 [�
 
 默认在实例内短期缓存搜索和评论，热评为 60 秒、最新评论为 15 秒，无需额外服务或配置。缓存可随实例回收丢失；不同实例仍会分别访问上游，不是整个 Vercel 项目的全局限速。与上游缓存的配合及有效期见 [缓存说明](configuration.md#缓存与请求预算)。
 
-评论响应设置 `Cache-Control: no-store`，不要求共享存储或数据库。Vercel 函数上限配置为 60 秒，现代 `/comments` 仍使用十秒搜索与回退预算；提高平台时限不会改变这个预算。实际额度、流量和执行限制以 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations) 为准。
+评论响应设置 `Cache-Control: no-store`，不要求共享存储或数据库。Vercel 函数上限配置为 60 秒，应用默认使用单次请求 5 秒、单个来源 12 秒、整个查询 30 秒的预算；可通过三个环境变量调整，见 [三层超时](configuration.md#三层超时)。提高平台时限不会自动改变应用预算。实际额度、流量和执行限制以 [Vercel Functions Limits](https://vercel.com/docs/functions/limitations) 为准。
 
 ## 常见问题
 

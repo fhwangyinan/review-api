@@ -49,6 +49,9 @@
 | `WYY_API_BASE_URL`             | **是**   | 第一步获得的上游根地址，例如 `https://api.example.com` |
 | `API_USERNAME`、`API_PASSWORD` | 否       | 访问令牌输入，密码使用 Secret                          |
 | `REVIEW_API_MAP_EMOJI`         | 否       | 默认开启；`false` 关闭文字表情映射                     |
+| `REVIEW_API_REQUEST_TIMEOUT_MS` | 否 | 单次上游请求上限，默认 `5000` 毫秒 |
+| `REVIEW_API_SOURCE_TIMEOUT_MS` | 否 | 单个来源累计预算，默认 `12000` 毫秒 |
+| `REVIEW_API_TOTAL_TIMEOUT_MS` | 否 | 完整查询累计预算，默认 `30000` 毫秒 |
 | `CURSOR_SECRET`                | 否       | 非空、稳定的分页签名密钥，使用 Secret                  |
 | `SONG_ALIASES_JSON`            | 否       | 自定义歌曲别名 JSON                                    |
 

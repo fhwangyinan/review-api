@@ -5,7 +5,7 @@ import { FixtureTransport, sample } from "./helpers.js";
 
 for (const [elapsed, status] of [
   [6500, 200],
-  [10001, 504],
+  [12001, 504],
 ])
   test(`comment response after ${elapsed} ms respects the shared query budget`, async (t) => {
     // Advance the monotonic clock without waiting in real time. The custom
@@ -43,7 +43,7 @@ for (const [elapsed, status] of [
     );
   });
 
-test("source recovery shares the original ten-second deadline", async (t) => {
+test("source recovery shares the configured source deadline", async (t) => {
   let now = 0,
     searches = 0,
     pages = 0;
@@ -68,7 +68,10 @@ test("source recovery shares the original ten-second deadline", async (t) => {
       return request(...args);
     },
   );
-  const response = await createReviewApi({ transport }).fetch(
+  const response = await createReviewApi({
+    transport,
+    sourceTimeoutMs: 10000,
+  }).fetch(
     new Request(
       "https://review.test/comments?title=Signal&artist=Artist&duration=200",
     ),

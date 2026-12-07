@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import entry from "../api/index.mjs";
 
 const calls = [];
-const server = createServer((request, response) => {
+let responseDelay = 0;
+const server = createServer(async (request, response) => {
+  if (responseDelay) await delay(responseDelay);
   const url = new URL(request.url, "http://upstream.test");
   calls.push(url);
   response.setHeader("Content-Type", "application/json");
@@ -93,6 +96,9 @@ const keys = [
   "REVIEW_API_MAP_EMOJI",
   "CURSOR_SECRET",
   "REVIEW_API_MIN_COMMENTS",
+  "REVIEW_API_REQUEST_TIMEOUT_MS",
+  "REVIEW_API_SOURCE_TIMEOUT_MS",
+  "REVIEW_API_TOTAL_TIMEOUT_MS",
   "REVIEW_API_SOURCE_ORDER",
   "QQ_API_BASE_URL",
   "REVIEW_API_LOG_LEVEL",
@@ -278,6 +284,43 @@ test("Vercel uses the default comment threshold and rebuilds its warm handler wh
   );
   assert.equal(invalid.status, 500);
   assert.equal(calls.length, 0);
+});
+
+test("Vercel reads configurable deadlines and rejects invalid values", async () => {
+  for (const key of [
+    "REVIEW_API_REQUEST_TIMEOUT_MS",
+    "REVIEW_API_SOURCE_TIMEOUT_MS",
+    "REVIEW_API_TOTAL_TIMEOUT_MS",
+  ]) {
+    configure({ [key]: "0", REVIEW_API_LOG_LEVEL: "silent" });
+    assert.equal(
+      (await entry.fetch(new Request("https://test/comments?title=Signal")))
+        .status,
+      500,
+    );
+    assert.equal(calls.length, 0);
+  }
+  configure({
+    REVIEW_API_REQUEST_TIMEOUT_MS: "500",
+    REVIEW_API_SOURCE_TIMEOUT_MS: "500",
+    REVIEW_API_TOTAL_TIMEOUT_MS: "35",
+    REVIEW_API_LOG_LEVEL: "silent",
+  });
+  responseDelay = 150;
+  try {
+    const started = performance.now();
+    assert.equal(
+      (
+        await entry.fetch(
+          new Request("https://test/comments?title=Signal&artist=Artist"),
+        )
+      ).status,
+      504,
+    );
+    assert.ok(performance.now() - started < 140);
+  } finally {
+    responseDelay = 0;
+  }
 });
 
 test("Vercel emits correlated structured logs and honours warm-instance log setting changes", async () => {
