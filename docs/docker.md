@@ -23,6 +23,10 @@ curl -fL https://raw.githubusercontent.com/fhwangyinan/review-api/main/compose.y
 
 希望先检查内容时，可以在浏览器打开文件再保存。后续命令均在这个部署目录执行。
 
+## 国内镜像下载
+
+`ghcr.io` 下载超时或速度较慢时，可按 [国内镜像下载指南](image-mirrors.md) 使用支持 GHCR 的国内通道。命令行可追加镜像覆盖文件；NAS 项目直接替换四个服务的 `image:` 地址，其他配置保持不变。仅设置 Docker Hub 加速地址不一定对 GHCR 生效。
+
 ## 启动并验证
 
 ```bash

@@ -45,7 +45,7 @@
    REVIEW_API_PREFETCH=true
    REVIEW_API_MAP_EMOJI=true
    本机上游地址保留模板的 http://api-enhanced:3000、http://qq-api:3000、http://kugou-api:3000。复用外部上游时替换对应 URL，并调整不再需要的服务及 depends_on。鉴权使用 REVIEW_API_USERNAME / REVIEW_API_PASSWORD，由模板映射为应用变量，令牌按 docs/api.md 计算。
-4. 依次执行 docker compose config --quiet、docker compose pull、docker compose up -d、docker compose ps。检查容器日志与三个上游的 JSON 接口；只有网页、登录页或 HTML 错误页不算上游可用。
+4. 依次执行 docker compose config --quiet、docker compose pull、docker compose up -d、docker compose ps。镜像下载超时时先阅读 docs/image-mirrors.md，使用支持 GHCR 的下载通道；采用覆盖文件时，后续命令都显式带上原配置与覆盖文件。检查容器日志与三个上游的 JSON 接口；只有网页、登录页或 HTML 错误页不算上游可用。
 5. 优先使用我提供的曲目；没有时自行用少量搜索找到一首有评论的可用曲目，取得真实歌名、艺人和秒数时长，再请求 http://机器地址:端口/comments，参数为 title、artist、duration 和可选 album；开启鉴权时按文档携带令牌。确认返回实际评论及 source。有 nextCursor 时携带它和 page=2 获取第二页，确认来源不变。缺参数时的 400 只说明入口可达；空列表如实报告，结合日志检查曲目或上游。
 6. 我要求外网和域名时，再按 docs/domains.md 配置反向代理与 HTTPS，并从实际访问网络复测。只需要局域网时使用局域网地址。
 最后汇报配置文件位置、主接口地址、各上游连接方式、验证结果、更新与回退命令，以及哪些没有完成。
@@ -152,6 +152,8 @@
 将仓库的 [compose.yaml](compose.yaml) 下载到一个空目录，并在该目录打开终端。NAS 图形界面可使用 [NAS 专用模板](examples/compose.nas.yaml)，操作步骤见 [群晖](docs/nas/synology.md)、[飞牛](docs/nas/fnos.md)、[绿联](docs/nas/ugreen.md) 教程。
 
 默认配置会启动评论服务和三个独立上游，只对外开放评论服务的 `8383` 端口。无需数据库，也不需要挂载音乐目录。
+
+国内下载 `ghcr.io` 镜像较慢或超时时，见 [国内镜像下载](docs/image-mirrors.md)，提供四服务地址替换、Compose 覆盖文件和 NAS 操作说明。维护者启用 Docker Hub 双仓库发布的方法见 [发布配置](docs/container-publishing.md)。
 
 ### 2. 启动服务
 

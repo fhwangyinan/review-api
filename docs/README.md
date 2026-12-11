@@ -17,6 +17,8 @@
 | Vercel             | [Vercel 教程](vercel.md)      | Git 导入、Node.js Function 与外部上游      |
 | Node.js            | [Node.js 与模块](node.md)     | 源码运行、npm 附件安装、嵌入程序和本地开发 |
 | 独立上游 API       | [上游指南](upstream.md)       | 项目文档、部署方式、地址与连通性           |
+| 国内镜像下载 | [镜像下载指南](image-mirrors.md) | GHCR 国内通道、四服务镜像替换与 NAS 更新 |
+| 镜像发布维护 | [双仓库发布](container-publishing.md) | Docker Hub 凭据、自动发布与镜像验证 |
 
 ## 接入与设置
 
@@ -33,6 +35,7 @@
 | ------------------------------------------------------- | ----------------------------------------- |
 | [compose.yaml](../compose.yaml)                         | 默认四服务部署，支持同目录 `.env`         |
 | [compose.nas.yaml](../examples/compose.nas.yaml)        | NAS 图形编辑器用的显式配置，不依赖 `.env` |
+| [镜像覆盖文件](../examples/compose.mirror.yaml) | 与原 Compose 文件一起加载，仅替换镜像地址 |
 | [Compose 环境变量](../examples/compose.env.example)     | 复制为部署目录的 `.env`                   |
 | [Node.js 环境变量](../examples/node.env.example)        | 配合 `node --env-file` 使用               |
 | [Workers 本地变量](../examples/worker.dev.vars.example) | 复制为源码根目录的 `.dev.vars`            |

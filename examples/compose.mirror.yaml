@@ -1,0 +1,11 @@
+# Optional image-only override. Keep the original compose.yaml alongside it.
+# Use both files for config, pull and up; see docs/image-mirrors.md.
+services:
+  review-api:
+    image: ghcr.nju.edu.cn/fhwangyinan/review-api:latest
+  api-enhanced:
+    image: ghcr.nju.edu.cn/neteasecloudmusicapienhanced/ncm-api:latest
+  qq-api:
+    image: ghcr.nju.edu.cn/fhwangyinan/review-api:qq-latest
+  kugou-api:
+    image: ghcr.nju.edu.cn/fhwangyinan/review-api:kugou-latest

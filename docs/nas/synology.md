@@ -50,6 +50,8 @@ docker compose -f docker-compose.yml up -d
 
 ## 常见问题
 
+- **镜像下载慢或 `ghcr.io` 超时**：按 [国内镜像下载](../image-mirrors.md#群晖飞牛绿联在项目-yaml-中修改) 在原项目 YAML 中替换镜像地址，再拉取并重新部署；保留其余配置。
+
 - **没有项目入口**：确认安装的是支持该功能的 Container Manager，机型与套件版本可在 [群晖下载中心](https://www.synology.com/support/download) 核对。
 - **端口冲突**：把模板的 `"8383:8383"` 改为例如 `"18383:8383"`，然后访问新端口。
 - **容器正常但电脑连不上**：检查访问的 NAS IP、映射端口和 DSM 防火墙规则；先在局域网验证。

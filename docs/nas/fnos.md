@@ -49,6 +49,8 @@ docker compose -f docker-compose.yml up -d
 
 ## 常见问题
 
+- **镜像下载慢或 `ghcr.io` 超时**：按 [国内镜像下载](../image-mirrors.md#群晖飞牛绿联在项目-yaml-中修改) 在原项目 YAML 中替换镜像地址，再拉取并重新部署；保留其余配置。
+
 - **找不到 Compose 页面**：先核对 Docker 应用是否已启动及当前版本是否提供项目编排；系统入口见 [飞牛帮助中心](https://help.fnnas.com/)。
 - **镜像下载失败**：检查 Docker 日志与 NAS 到 `ghcr.io` 的连通性。两个镜像都能下载后才能正常运行。
 - **修改 `.env` 没生效**：本教程使用显式 YAML，直接修改项目里的端口或环境变量，再重新部署。

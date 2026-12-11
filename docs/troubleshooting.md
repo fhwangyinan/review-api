@@ -99,6 +99,10 @@ Workers CPU/子请求超限与上游网络超时不同，前者可能由平台�
 
 Fork 后连接的是自己的仓库和生产分支。运行时变量与构建变量分开配置；同步 fork 后查看新部署是否成功，而不是只看 GitHub 提交是否存在。详见 [Workers 教程](workers.md)。
 
+## 镜像下载超时
+
+若失败发生在创建容器前，且报错包含 `ghcr.io`、`TLS handshake timeout` 或 `i/o timeout`，先检查 Docker 所在设备的下载网络。可按 [国内镜像下载](image-mirrors.md) 替换 GHCR 下载地址，检查完整仓库路径、标签、同步延迟与服务方限流。应用的三个查询超时变量只影响运行后的 API 请求，不控制镜像下载。
+
 ## 镜像没有变小或更新未生效
 
 v1.4.1 已包含镜像瘦身。若仍使用 v1.4.0 或更早版本，需要拉取新镜像并重建容器。后续主分支的 Dockerfile 改动需要正式发布后才会进入 `latest`。自行验证当前源码可以使用 `docker build --pull -t music-review-api:local .`，不要仅拉取旧版本标签。

@@ -7,7 +7,7 @@
 ## 部署前准备
 
 1. 安装并启动 NAS 的 Docker 或 Container Manager 应用。
-2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能从 `ghcr.io` 下载四个服务的镜像。
+2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能从 `ghcr.io` 或 [支持 GHCR 的镜像通道](../image-mirrors.md) 下载四个服务的镜像。
 3. 在文件管理中创建 `docker/review-api` 等项目目录，保存编排文件及自己的配置。这里是目录示例，存储池与共享文件夹名称按实际环境选择。
 4. 确认 NAS 的 `8383` 端口可用；被占用时按下文改端口。
 
@@ -29,6 +29,10 @@
 | `kugou-api` | 酷狗只读上游 | 仅供项目内部访问，端口 `3000` |
 
 保留 `WYY_API_BASE_URL: http://api-enhanced:3000`，由 Compose 建立内部网络。无需切换为 host 网络，也不需要额外映射上游端口。
+
+## 国内镜像下载
+
+若项目一直停在下载镜像、提示访问 `ghcr.io` 超时，按 [镜像下载指南](../image-mirrors.md#群晖飞牛绿联在项目-yaml-中修改) 在项目 YAML 中替换实际使用服务的 `image:`。保留内部上游地址、端口、密码和日志卷，再拉取镜像并重新部署。NAS 自带的 Docker Hub 加速设置不一定覆盖 GHCR。
 
 ## 修改端口与开关
 
