@@ -40,7 +40,7 @@ services:
       REVIEW_API_MAP_EMOJI: "${REVIEW_API_MAP_EMOJI:-true}"
 
   api-enhanced:
-    image: ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest
+    image: moefurina/ncm-api:latest
     pull_policy: always
     restart: unless-stopped
     logging: *default-logging

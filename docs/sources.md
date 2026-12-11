@@ -90,10 +90,11 @@ QQ 每页最多 50 条，酷狗最多 100 条，实际返回可以少于请求�
 | 服务 | 发布镜像 | 容器端口 |
 | --- | --- | --- |
 | 评论服务 | `fhwangyinan/review-api:latest` | 8383 |
+| api-enhanced 上游 | `moefurina/ncm-api:latest` | 3000 |
 | QQ 只读上游 | `fhwangyinan/review-api:qq-latest` | 3000 |
 | 酷狗只读上游 | `fhwangyinan/review-api:kugou-latest` | 3000 |
 
-三个镜像均提供 `linux/amd64`、`linux/arm64`。镜像放在同一个公开仓库，使用不同标签：主服务 `latest` / `1.5.3`，QQ 上游 `qq-latest` / `qq-1.5.3`，酷狗上游 `kugou-latest` / `kugou-1.5.3`。已有 api-enhanced 可复用。两个新增上游只提供本项目需要的公开只读接口，不是第三方完整上游项目的通用替代品。[Docker 教程](docker.md) 包含直接启动、外部上游、升级和本地构建方法。
+四个镜像均提供 `linux/amd64`、`linux/arm64`。本项目的三个镜像放在同一个公开仓库，使用不同标签：主服务 `latest` / `1.5.4`，QQ 上游 `qq-latest` / `qq-1.5.4`，酷狗上游 `kugou-latest` / `kugou-1.5.4`。api-enhanced 使用 [上游推荐](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced#docker-部署说明) 的独立镜像和自身版本号，已有部署可复用。两个新增上游只提供本项目需要的公开只读接口，不是第三方完整上游项目的通用替代品。[Docker 教程](docker.md) 包含直接启动、外部上游、升级和本地构建方法。
 
 ## 在 Vercel 部署两个新增上游
 

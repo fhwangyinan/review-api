@@ -7,7 +7,7 @@
 ## 部署前准备
 
 1. 安装并启动 NAS 的 Docker 或 Container Manager 应用。
-2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能下载四个服务的镜像：主服务、QQ、酷狗默认使用 Docker Hub，api-enhanced 使用 GHCR；网络受限时见 [镜像下载指南](../image-mirrors.md)。
+2. 确认设备架构可运行 `linux/amd64` 或 `linux/arm64` 镜像，且能下载四个服务的镜像：四个服务均默认使用 Docker Hub（api-enhanced 为 `moefurina/ncm-api:latest`）；网络受限时见 [镜像下载指南](../image-mirrors.md)。
 3. 在文件管理中创建 `docker/review-api` 等项目目录，保存编排文件及自己的配置。这里是目录示例，存储池与共享文件夹名称按实际环境选择。
 4. 确认 NAS 的 `8383` 端口可用；被占用时按下文改端口。
 

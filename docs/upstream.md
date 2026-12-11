@@ -16,6 +16,8 @@
 
 上游的环境要求、登录、会话、代理和平台配置以其维护者的文档为准。本项目不内置上游协议实现，不接管上游的登录状态。
 
+Docker Compose 默认使用上游推荐的 Docker Hub 镜像 `moefurina/ncm-api:latest`，另有 GHCR 地址 `ghcr.io/neteasecloudmusicapienhanced/ncm-api:latest` 可选。镜像路径以 [上游 Docker 部署说明](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced#docker-部署说明) 为准。
+
 ## 选择部署方式
 
 | 评论服务运行位置          | 上游放在哪里                    | `WYY_API_BASE_URL` 示例                |

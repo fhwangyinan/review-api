@@ -2,15 +2,16 @@
 
 [文档导航](README.md) · [Docker 部署](docker.md) · [NAS 通用设置](nas/README.md) · [排错](troubleshooting.md)
 
-Docker 或 NAS 拉取镜像时，如果访问 `ghcr.io` 超时，可以按需切换到支持 GHCR 的国内镜像服务。默认 Compose 和 NAS 模板中，主服务、QQ、酷狗使用 Docker Hub，api-enhanced 使用上游官方 GHCR 地址；镜像加速只影响安装和更新时的下载，不会改变容器内的评论来源、上游 API 地址或服务端口。
+Docker 或 NAS 拉取镜像时，如果访问 `ghcr.io` 超时，可以按需切换到支持 GHCR 的国内镜像服务。默认 Compose 和 NAS 模板的四个服务均使用 Docker Hub；镜像加速只影响安装和更新时的下载，不会改变容器内的评论来源、上游 API 地址或服务端口。
 
 ## 使用 Docker Hub 下载
 
-本项目的主服务、QQ 和酷狗镜像默认从 [Docker Hub](https://hub.docker.com/r/fhwangyinan/review-api) 下载。旧配置仍使用 GHCR 时，可以只替换下面三个服务的 `image:`，其他设置保持原样：
+本项目的主服务、QQ 和酷狗镜像默认从 [Docker Hub](https://hub.docker.com/r/fhwangyinan/review-api) 下载；api-enhanced 使用 [上游 README 推荐](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced#docker-部署说明) 的 [moefurina/ncm-api](https://hub.docker.com/r/moefurina/ncm-api)。旧配置仍使用 GHCR 时，可以按下表替换四个服务的 `image:`，其他设置保持原样：
 
 | 服务 | Docker Hub 镜像 | 固定版本示例 |
 | --- | --- | --- |
 | `review-api` | `fhwangyinan/review-api:latest` | `fhwangyinan/review-api:1.5.4` |
+| `api-enhanced` | `moefurina/ncm-api:latest` | 使用上游自己的已发布版本标签 |
 | `qq-api` | `fhwangyinan/review-api:qq-latest` | `fhwangyinan/review-api:qq-1.5.4` |
 | `kugou-api` | `fhwangyinan/review-api:kugou-latest` | `fhwangyinan/review-api:kugou-1.5.4` |
 
@@ -22,7 +23,7 @@ docker compose pull
 docker compose up -d
 ```
 
-`api-enhanced` 是独立上游，继续使用它自己的官方镜像；访问 GHCR 困难时，可仅将该服务的镜像换成下表的南京大学地址。使用覆盖文件时仍需带上对应的 `-f` 参数。Docker Hub 的实际访问速度取决于网络和加速服务，不保证直连可用；拉取限制见 [Docker 官方说明](https://docs.docker.com/docker-hub/usage/)。
+`api-enhanced` 是独立上游，使用它自己的镜像和版本号；需要换下载通道时，可使用下表中的 GHCR 或南京大学地址。使用覆盖文件时仍需带上对应的 `-f` 参数。Docker Hub 的实际访问速度取决于网络和加速服务，不保证直连可用；拉取限制见 [Docker 官方说明](https://docs.docker.com/docker-hub/usage/)。
 
 ## 选择支持 GHCR 的镜像服务
 
@@ -67,7 +68,7 @@ docker compose -f compose.yaml -f compose.mirror.yaml ps
 
 `config --images` 应列出上述四个加速地址；`pull` 成功后再执行 `up -d`，避免拉取失败时误以为已经更新。`ps` 检查运行状态，按 [Docker 验证步骤](docker.md#启动并验证) 检查接口与日志。
 
-**后续更新也要带上两个 `-f` 参数。** 只使用默认 `docker compose pull` 会重新读取原文件中的默认地址（本项目三个镜像为 Docker Hub，api-enhanced 为 GHCR）。若原文件名是 `docker-compose.yml`，将第一个 `-f` 后面的文件名对应替换；保留原项目名，已使用 `-p` 时继续使用相同值。复用外部上游、已删除部分服务的部署，只保留覆盖文件中实际存在的服务。
+**后续更新也要带上两个 `-f` 参数。** 只使用默认 `docker compose pull` 会重新读取原文件中的默认地址（四个服务均为 Docker Hub）。若原文件名是 `docker-compose.yml`，将第一个 `-f` 后面的文件名对应替换；保留原项目名，已使用 `-p` 时继续使用相同值。复用外部上游、已删除部分服务的部署，只保留覆盖文件中实际存在的服务。
 
 ## 群晖、飞牛、绿联：在项目 YAML 中修改
 

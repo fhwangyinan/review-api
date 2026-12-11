@@ -2,7 +2,7 @@
 
 [文档导航](README.md) · [NAS 教程](nas/README.md) · [配置](configuration.md) · [排错](troubleshooting.md)
 
-推荐使用 Docker Compose 统一管理评论服务与配套上游。支持 Linux 服务器、Docker Desktop，以及提供 Docker 的 NAS；镜像提供 `linux/amd64`、`linux/arm64`。默认主服务、QQ 和酷狗从 Docker Hub 下载，api-enhanced 保留上游官方 GHCR 镜像。
+推荐使用 Docker Compose 统一管理评论服务与配套上游。支持 Linux 服务器、Docker Desktop，以及提供 Docker 的 NAS；镜像提供 `linux/amd64`、`linux/arm64`。默认四个服务均从 Docker Hub 下载，其中 api-enhanced 使用 [上游推荐](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced#docker-部署说明) 的 `moefurina/ncm-api:latest`。
 
 NAS 图形界面操作分别见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。本页使用命令行，需先安装并启动 Docker Engine 与 Compose；可通过 `docker version` 和 `docker compose version` 检查。安装方法见 [Docker 官方文档](https://docs.docker.com/engine/install/)。
 
