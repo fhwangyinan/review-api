@@ -2,11 +2,11 @@
 
 [文档导航](README.md) · [Docker 部署](docker.md) · [NAS 通用设置](nas/README.md) · [排错](troubleshooting.md)
 
-Docker 或 NAS 拉取镜像时，如果访问 `ghcr.io` 超时，可以按需切换到支持 GHCR 的国内镜像服务。仓库默认仍使用官方 GHCR 地址；镜像加速只影响安装和更新时的下载，不会改变容器内的评论来源、上游 API 地址或服务端口。
+Docker 或 NAS 拉取镜像时，如果访问 `ghcr.io` 超时，可以按需切换到支持 GHCR 的国内镜像服务。默认 Compose 和 NAS 模板中，主服务、QQ、酷狗使用 Docker Hub，api-enhanced 使用上游官方 GHCR 地址；镜像加速只影响安装和更新时的下载，不会改变容器内的评论来源、上游 API 地址或服务端口。
 
 ## 使用 Docker Hub 下载
 
-本项目的主服务、QQ 和酷狗镜像也发布在 [Docker Hub](https://hub.docker.com/r/fhwangyinan/review-api)。可以在原 Compose 或 NAS 项目里只替换下面三个服务的 `image:`，其他设置保持原样：
+本项目的主服务、QQ 和酷狗镜像默认从 [Docker Hub](https://hub.docker.com/r/fhwangyinan/review-api) 下载。旧配置仍使用 GHCR 时，可以只替换下面三个服务的 `image:`，其他设置保持原样：
 
 | 服务 | Docker Hub 镜像 | 固定版本示例 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ docker compose up -d
 
 ## 选择支持 GHCR 的镜像服务
 
-默认模板中四个服务的镜像都在 **GitHub Container Registry（`ghcr.io`）**。下面以南京大学开源镜像站为例：其 [GHCR 使用说明](https://doc.nju.edu.cn/books/e1654/page/ghcr) 支持将域名替换为 `ghcr.nju.edu.cn`，仓库路径和标签保持不变。
+除 Docker Hub 外，本项目的三个镜像也保留 **GitHub Container Registry（`ghcr.io`）** 下载地址，api-enhanced 则使用其上游的 GHCR 镜像。下面以南京大学开源镜像站为例：其 [GHCR 使用说明](https://doc.nju.edu.cn/books/e1654/page/ghcr) 支持将域名替换为 `ghcr.nju.edu.cn`，仓库路径和标签保持不变。
 
 | 服务 | 官方镜像 | 南京大学镜像地址 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ docker compose -f compose.yaml -f compose.mirror.yaml ps
 
 `config --images` 应列出上述四个加速地址；`pull` 成功后再执行 `up -d`，避免拉取失败时误以为已经更新。`ps` 检查运行状态，按 [Docker 验证步骤](docker.md#启动并验证) 检查接口与日志。
 
-**后续更新也要带上两个 `-f` 参数。** 只使用默认 `docker compose pull` 会重新读取原文件中的官方地址。若原文件名是 `docker-compose.yml`，将第一个 `-f` 后面的文件名对应替换；保留原项目名，已使用 `-p` 时继续使用相同值。复用外部上游、已删除部分服务的部署，只保留覆盖文件中实际存在的服务。
+**后续更新也要带上两个 `-f` 参数。** 只使用默认 `docker compose pull` 会重新读取原文件中的默认地址（本项目三个镜像为 Docker Hub，api-enhanced 为 GHCR）。若原文件名是 `docker-compose.yml`，将第一个 `-f` 后面的文件名对应替换；保留原项目名，已使用 `-p` 时继续使用相同值。复用外部上游、已删除部分服务的部署，只保留覆盖文件中实际存在的服务。
 
 ## 群晖、飞牛、绿联：在项目 YAML 中修改
 
@@ -81,12 +81,12 @@ NAS 图形界面通常直接编辑一份完整 Compose 配置，不要求使用�
 
 对应的项目编辑入口见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。不要把上面的覆盖文件当成完整 NAS 模板粘贴，否则会缺少端口、环境变量和挂载；初次部署先使用 [完整 NAS 模板](../examples/compose.nas.yaml)，再替换其中的镜像地址。
 
-## 更新延迟、固定版本与恢复官方地址
+## 更新延迟、固定版本与恢复默认地址
 
 - 镜像服务可能缓存可变标签，`latest` 不保证发布后立刻同步；`pull_policy: always` 也不能绕过镜像服务的缓存。
 - 需要确定版本时，使用 [Release](https://github.com/fhwangyinan/review-api/releases) 对应的镜像标签，保留 `qq-`、`kugou-` 前缀；镜像标签没有 `v`。api-enhanced 使用其自己的版本标签，不与本项目共用版本号。
 - 如需严格核对内容，可将镜像清单的 SHA256 摘要与官方 GHCR 对照，而不是只比较镜像名称或下载时间。
-- 命令行恢复官方地址时，在原目录执行 `docker compose -f compose.yaml pull` 和 `docker compose -f compose.yaml up -d`，不再加载覆盖文件；NAS 则将 `image:` 改回上表的官方地址并重新部署。保留原项目、卷与配置即可，不需要删除数据。
+- 命令行恢复默认地址时，在原目录执行 `docker compose -f compose.yaml pull` 和 `docker compose -f compose.yaml up -d`，不再加载覆盖文件；NAS 则将 `image:` 改回原模板的默认地址并重新部署。保留原项目、卷与配置即可，不需要删除数据。
 
 ## 下载失败时怎么判断
 
@@ -94,7 +94,7 @@ NAS 图形界面通常直接编辑一份完整 Compose 配置，不要求使用�
 | --- | --- |
 | `ghcr.io` 连接或 TLS 握手超时 | 确认报错来自镜像拉取阶段，尝试本文的 GHCR 镜像地址；只改应用查询超时不会解决镜像下载问题 |
 | 已配置 NAS 镜像加速，但仍请求 `ghcr.io` | 检查项目实际 `image:`，确认使用支持 GHCR 的地址，而不是仅设置 Docker Hub 加速 |
-| 加速地址也超时 | 在 NAS/服务器上检查 DNS 和网络；浏览器能访问首页不等于 Docker 能拉取镜像；可换另一个明确支持 GHCR 的通道或恢复官方源 |
+| 加速地址也超时 | 在 NAS/服务器上检查 DNS 和网络；浏览器能访问首页不等于 Docker 能拉取镜像；可换另一个明确支持 GHCR 的通道，或恢复默认地址 |
 | `denied`、`manifest unknown` 或 `429` | 核对完整仓库路径和标签，并查看服务方的访问限制、镜像收录及限流说明；避免反复高频重试 |
 | `no matching manifest` | 检查 NAS 是 `amd64` 还是 `arm64`，以及对应标签是否已同步；不要强制指定设备不支持的架构 |
 | 拉取成功，仍是旧版本 | 检查实际配置的镜像标签、镜像服务缓存，以及是否已经重新创建容器；仅 `restart` 不会更新 |

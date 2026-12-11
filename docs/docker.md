@@ -2,7 +2,7 @@
 
 [文档导航](README.md) · [NAS 教程](nas/README.md) · [配置](configuration.md) · [排错](troubleshooting.md)
 
-推荐使用 Docker Compose 统一管理评论服务与配套上游。支持 Linux 服务器、Docker Desktop，以及提供 Docker 的 NAS；镜像提供 `linux/amd64`、`linux/arm64`。
+推荐使用 Docker Compose 统一管理评论服务与配套上游。支持 Linux 服务器、Docker Desktop，以及提供 Docker 的 NAS；镜像提供 `linux/amd64`、`linux/arm64`。默认主服务、QQ 和酷狗从 Docker Hub 下载，api-enhanced 保留上游官方 GHCR 镜像。
 
 NAS 图形界面操作分别见 [群晖](nas/synology.md)、[飞牛](nas/fnos.md)、[绿联](nas/ugreen.md)。本页使用命令行，需先安装并启动 Docker Engine 与 Compose；可通过 `docker version` 和 `docker compose version` 检查。安装方法见 [Docker 官方文档](https://docs.docker.com/engine/install/)。
 
@@ -108,7 +108,7 @@ docker compose up -d
 docker run -d --name review-api --restart unless-stopped \
   -p 8383:8383 \
   -e WYY_API_BASE_URL=https://api.example.com \
-  ghcr.io/fhwangyinan/review-api:latest
+  fhwangyinan/review-api:latest
 ```
 
 要复用三个已有上游，在上述 `docker run` 命令的镜像名之前加入：
@@ -164,7 +164,7 @@ docker compose up -d
 
 `latest` 随正式版本发布更新；`pull_policy: always` 在启动命令执行时检查，不会定时替换运行中的容器。
 
-固定版本或回退时，将评论镜像标签换成已有版本，例如 `ghcr.io/fhwangyinan/review-api:1.5.3`，再拉取与重建。QQ、酷狗镜像分别固定为 `ghcr.io/fhwangyinan/review-api:qq-1.5.3` 和 `ghcr.io/fhwangyinan/review-api:kugou-1.5.3`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。配置文件保留在宿主机，内存缓存会重新建立。
+固定版本或回退时，将评论镜像标签换成已有版本，例如 `fhwangyinan/review-api:1.5.4`，再拉取与重建。QQ、酷狗镜像分别固定为 `fhwangyinan/review-api:qq-1.5.4` 和 `fhwangyinan/review-api:kugou-1.5.4`，建议与主服务使用相同版本号；api-enhanced 使用其自身标签。镜像标签没有 `v`，GitHub Release 标签带 `v`。Docker Hub 从 `1.5.4` 起提供本项目镜像；更早版本使用 GHCR 地址 `ghcr.io/fhwangyinan/review-api` 及对应标签。配置文件保留在宿主机，内存缓存会重新建立。
 
 停止但保留容器用 `docker compose stop`；恢复用 `docker compose start`。移除项目容器与网络用 `docker compose down`，配置文件仍需自行保留。后续应继续在同一目录与项目名下部署。
 

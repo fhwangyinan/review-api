@@ -7,7 +7,7 @@ x-logging: &default-logging
 # Paste into a NAS Compose editor. Values are explicit; no .env file is needed.
 services:
   review-api:
-    image: ghcr.io/fhwangyinan/review-api:latest
+    image: fhwangyinan/review-api:latest
     pull_policy: always
     restart: unless-stopped
     logging: *default-logging
@@ -47,13 +47,13 @@ services:
     logging: *default-logging
 
   qq-api:
-    image: ghcr.io/fhwangyinan/review-api:qq-latest
+    image: fhwangyinan/review-api:qq-latest
     pull_policy: always
     restart: unless-stopped
     logging: *default-logging
 
   kugou-api:
-    image: ghcr.io/fhwangyinan/review-api:kugou-latest
+    image: fhwangyinan/review-api:kugou-latest
     pull_policy: always
     restart: unless-stopped
     logging: *default-logging
