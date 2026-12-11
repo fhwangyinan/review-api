@@ -18,7 +18,6 @@
 | Node.js            | [Node.js 与模块](node.md)     | 源码运行、npm 附件安装、嵌入程序和本地开发 |
 | 独立上游 API       | [上游指南](upstream.md)       | 项目文档、部署方式、地址与连通性           |
 | 国内镜像下载 | [镜像下载指南](image-mirrors.md) | GHCR 国内通道、四服务镜像替换与 NAS 更新 |
-| 镜像发布维护 | [双仓库发布](container-publishing.md) | Docker Hub 凭据、自动发布与镜像验证 |
 
 ## 接入与设置
 

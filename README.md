@@ -153,7 +153,7 @@
 
 默认配置会启动评论服务和三个独立上游，只对外开放评论服务的 `8383` 端口。无需数据库，也不需要挂载音乐目录。
 
-国内下载 `ghcr.io` 镜像较慢或超时时，见 [国内镜像下载](docs/image-mirrors.md)，提供四服务地址替换、Compose 覆盖文件和 NAS 操作说明。维护者启用 Docker Hub 双仓库发布的方法见 [发布配置](docs/container-publishing.md)。
+主服务与 QQ、酷狗镜像同时提供 [Docker Hub 下载](docs/image-mirrors.md#使用-docker-hub-下载)。国内下载 `ghcr.io` 镜像较慢或超时时，见 [国内镜像下载](docs/image-mirrors.md)，提供四服务地址替换、Compose 覆盖文件和 NAS 操作说明。
 
 ### 2. 启动服务
 

@@ -4,9 +4,29 @@
 
 Docker 或 NAS 拉取镜像时，如果访问 `ghcr.io` 超时，可以按需切换到支持 GHCR 的国内镜像服务。仓库默认仍使用官方 GHCR 地址；镜像加速只影响安装和更新时的下载，不会改变容器内的评论来源、上游 API 地址或服务端口。
 
+## 使用 Docker Hub 下载
+
+本项目的主服务、QQ 和酷狗镜像也发布在 [Docker Hub](https://hub.docker.com/r/fhwangyinan/review-api)。可以在原 Compose 或 NAS 项目里只替换下面三个服务的 `image:`，其他设置保持原样：
+
+| 服务 | Docker Hub 镜像 | 固定版本示例 |
+| --- | --- | --- |
+| `review-api` | `fhwangyinan/review-api:latest` | `fhwangyinan/review-api:1.5.4` |
+| `qq-api` | `fhwangyinan/review-api:qq-latest` | `fhwangyinan/review-api:qq-1.5.4` |
+| `kugou-api` | `fhwangyinan/review-api:kugou-latest` | `fhwangyinan/review-api:kugou-1.5.4` |
+
+这些地址省略了 `docker.io/` 前缀，适用于已有 Docker Hub 加速配置的环境；两个架构仍为 `linux/amd64`、`linux/arm64`。公开镜像无需配置发布用的账号或令牌。修改后按原项目配置拉取镜像并重新部署，例如默认文件名时执行：
+
+```bash
+docker compose config --images
+docker compose pull
+docker compose up -d
+```
+
+`api-enhanced` 是独立上游，继续使用它自己的官方镜像；访问 GHCR 困难时，可仅将该服务的镜像换成下表的南京大学地址。使用覆盖文件时仍需带上对应的 `-f` 参数。Docker Hub 的实际访问速度取决于网络和加速服务，不保证直连可用；拉取限制见 [Docker 官方说明](https://docs.docker.com/docker-hub/usage/)。
+
 ## 选择支持 GHCR 的镜像服务
 
-四个服务的发布镜像都在 **GitHub Container Registry（`ghcr.io`）**。下面以南京大学开源镜像站为例：其 [GHCR 使用说明](https://doc.nju.edu.cn/books/e1654/page/ghcr) 支持将域名替换为 `ghcr.nju.edu.cn`，仓库路径和标签保持不变。
+默认模板中四个服务的镜像都在 **GitHub Container Registry（`ghcr.io`）**。下面以南京大学开源镜像站为例：其 [GHCR 使用说明](https://doc.nju.edu.cn/books/e1654/page/ghcr) 支持将域名替换为 `ghcr.nju.edu.cn`，仓库路径和标签保持不变。
 
 | 服务 | 官方镜像 | 南京大学镜像地址 |
 | --- | --- | --- |
